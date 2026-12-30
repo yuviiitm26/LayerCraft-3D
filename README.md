@@ -1,6 +1,7 @@
 # LayerCraft 3D — Zero-Shot Layered Image Decomposition Studio
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/yuviiitm26/LayerCraft-3D/blob/main/notebooks/LayerCraft_Colab_Pro.ipynb)
+[![Live 3D Demo](https://img.shields.io/badge/Live%203D%20Demo-Three.js%20Viewer-38bdf8?logo=threedotjs)](https://yuviiitm26.github.io/LayerCraft-3D/)
 ![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.2+-ee4c2c)
 ![Gradio Studio](https://img.shields.io/badge/UI-Gradio%20Studio-orange)
@@ -9,8 +10,13 @@
 
 Built with adaptive GPU profiling to scale seamlessly from **Free Colab T4 (15 GB)** up to **Colab Pro L4 (24 GB) & A100 (40/80 GB)**.
 
-<!-- Once you run notebooks/LayerCraft_Colab_Pro.ipynb, commit your generated hero GIF to assets/hero_demo.gif and uncomment below: -->
-<!-- ![LayerCraft 3D Demo](assets/hero_demo.gif) -->
+<p align="center">
+  <img src="assets/hero_demo.gif" alt="LayerCraft 3D Perspective Orbit Demo" width="75%" />
+</p>
+<p align="center">
+  <em>Single flat 2D image decomposed into 4 depth-sorted RGBA layers + Big-LaMa clean background and rendered via 3D pinhole perspective warping.</em><br/>
+  <a href="https://yuviiitm26.github.io/LayerCraft-3D/"><strong>Try the Live Interactive Three.js 3D Viewer (Exploded Layers + Layer Toggles) →</strong></a>
+</p>
 
 ---
 
@@ -88,13 +94,28 @@ python cli.py path/to/image.jpg \
 
 ---
 
-## Scientific Benchmark: Modular vs. End-to-End (`Qwen-Image-Layered`)
+## Scientific Benchmark: Multi-Domain Results (NVIDIA L4 24 GB)
 
-Run the multi-domain evaluation suite comparing **LayerCraft Modular** against **`Qwen/Qwen-Image-Layered`** on Reconstruction PSNR, SSIM, Alpha Edge Sharpness, Inpainting Seam Continuity, LPIPS, Latency, and Peak VRAM:
+Evaluated across four distinct visual domains (Indoor Photorealistic, Outdoor Street, Fine Fur/Portrait, and Flat Vector Graphic) using `LayerCraft-Modular` (`Grounding DINO Base` + `Apple Depth Pro` + `SAM 2.1 Large` + `Big-LaMa` + `Marigold IID Lighting`):
+
+| Sample | Domain | Layers | Latency (s) | Peak VRAM (GB) | Residual VRAM (MB) | PSNR (dB) ↑ | SSIM ↑ | LPIPS ↓ | Seam Delta ↓ |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `indoor_cats` | Photorealistic Indoor | 4 | 27.02 | 3.76 | 72.13 | 32.46 | 0.9722 | 0.0151 | 4.17 |
+| `outdoor_truck` | Photorealistic Outdoor | 2 | 28.85 | 3.83 | 72.13 | 32.43 | 0.9872 | 0.0148 | 3.70 |
+| `wildlife_tiger` | Portrait / Fine Fur | 3 | 27.27 | 3.83 | 72.13 | 30.81 | 0.9747 | 0.0203 | 5.54 |
+| `graphic_diagram` | Flat Vector / Graphic | 2 | 26.09 | 3.83 | 72.13 | 32.60 | 0.9889 | 0.0063 | 0.73 |
+| **Mean** | **4 Domains** | **2.75** | **27.31** | **3.81** | **72.13** | **32.08** | **0.9808** | **0.0141** | **3.54** |
+
+> **Key takeaway:** Orchestrating 5 foundation models sequentially holds peak VRAM to **3.83 GB** (fitting even on entry-level GPUs) while maintaining **0.981 mean SSIM** and **0.014 mean LPIPS** reconstruction fidelity.
+
+![Hardware Efficiency Breakdown](assets/benchmark_latency_vram.png)
+![Multi-Domain Quality Comparison](assets/benchmark_quality_comparison.png)
+
+To reproduce or compare against **`Qwen/Qwen-Image-Layered`** (requires A100 40–80 GB):
 
 ```bash
-# On Colab Pro A100 / L4:
-python -m benchmarks.evaluate --profile auto --inpainter lama --export-showcase --include-qwen
+# On Colab Pro L4 / A100 (add --include-qwen on A100):
+python -m benchmarks.evaluate --profile auto --inpainter lama --export-showcase
 python -m benchmarks.plot_results --input benchmark_results/summary.json --output-dir assets
 ```
 
