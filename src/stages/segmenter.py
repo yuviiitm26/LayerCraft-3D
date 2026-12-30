@@ -165,11 +165,13 @@ class LayerSegmenter:
 
         with self.cache.use(cache_key, self._load_model) as (model, processor):
             for det in detections:
-                box = list(det.box_xyxy)
+                # `box` is already 1 level ([x1, y1, x2, y2]), so `[[box]]` is 3 levels:
+                # [image_level, box_level, box_coordinates]
+                box = [float(v) for v in det.box_xyxy]
                 if self._active_backend == "sam2":
                     inputs = processor(
                         images=image,
-                        input_boxes=[[[box]]],
+                        input_boxes=[[box]],
                         return_tensors="pt",
                     ).to(device)
                     with torch.no_grad():
@@ -178,17 +180,24 @@ class LayerSegmenter:
                         outputs.pred_masks.cpu(),
                         inputs["original_sizes"],
                     )[0]
-                    # masks shape can be (num_objects, num_multimask, H, W)
+                    # masks shape is (num_boxes, num_multimask, H, W)
                     mask_candidates = masks[0] if masks.ndim == 4 else masks
                     scores = outputs.iou_scores.detach().cpu().reshape(-1)
                     best_idx = int(scores.argmax().item()) if scores.numel() > 0 else 0
-                    mask_np = (mask_candidates[best_idx].numpy() > 0.0).astype(bool)
+                    mask_np = (mask_candidates[best_idx].numpy() > 0).astype(bool)
                 else:
-                    inputs = processor(
-                        image,
-                        input_boxes=[[[box]]],
-                        return_tensors="pt",
-                    ).to(device)
+                    try:
+                        inputs = processor(
+                            images=image,
+                            input_boxes=[[box]],
+                            return_tensors="pt",
+                        ).to(device)
+                    except ValueError:
+                        inputs = processor(
+                            image,
+                            input_boxes=[[[box]]],
+                            return_tensors="pt",
+                        ).to(device)
                     with torch.no_grad():
                         outputs = model(**inputs)
                     masks = processor.image_processor.post_process_masks(
