@@ -1,14 +1,15 @@
 # LayerCraft 3D — Zero-Shot Layered Image Decomposition Studio
 
+[![CI](https://github.com/yuviiitm26/LayerCraft-3D/actions/workflows/ci.yml/badge.svg)](https://github.com/yuviiitm26/LayerCraft-3D/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/yuviiitm26/LayerCraft-3D/blob/main/notebooks/LayerCraft_Colab_Pro.ipynb)
 [![Live 3D Demo](https://img.shields.io/badge/Live%203D%20Demo-Three.js%20Viewer-38bdf8?logo=threedotjs)](https://yuviiitm26.github.io/LayerCraft-3D/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.2+-ee4c2c)
-![Gradio Studio](https://img.shields.io/badge/UI-Gradio%20Studio-orange)
 
 **LayerCraft 3D** decomposes any single flat 2D RGB image into **semantically labeled, metric-depth-sorted RGBA layers**, a **native-resolution inpainted background (LDI)**, **physics-based intrinsic maps** (*Albedo, Diffuse Shading, Non-Diffuse Residual*), an **editable multi-layer Photoshop `.psd`**, and **true 3D perspective camera animations** (*Orbit, Hitchcock Dolly Zoom, Parallax Pan, Rack Focus*).
 
-Built with adaptive GPU profiling to scale seamlessly from **Free Colab T4 (15 GB)** up to **Colab Pro L4 (24 GB) & A100 (40/80 GB)**.
+*Originally sparked by an academic Computer Vision course prototype ([`DLP_CV_project`](https://github.com/yuviiitm26/DLP_CV_project)), rebuilt from the ground up into a modular, tested, multi-GPU vision studio scaling from **Free Colab T4 (15 GB)** to **Colab Pro L4 (24 GB) & A100 (40/80 GB)**.*
 
 <p align="center">
   <img src="assets/hero_demo.gif" alt="LayerCraft 3D Perspective Orbit Demo" width="75%" />
@@ -149,6 +150,28 @@ Upgrading from the original notebook prototype resolved six real production bugs
 
 ---
 
+## Repository Structure
+
+```text
+LayerCraft-3D/
+├── app.py                        # 4-Tab Interactive Gradio Studio
+├── cli.py                        # Command-line runner (PSD, Web3D, 3D Camera)
+├── src/
+│   ├── config.py                 # Auto GPU profiles (a100_max / l4_balanced / t4_compat)
+│   ├── memory.py                 # VRAM profiler & CPU-RAM model lifecycle cache
+│   ├── pipeline.py               # Orchestrator + EXIF/resolution hygiene + PSNR/SSIM QA
+│   ├── stages/                   # Florence-2, Grounding DINO, SAM 2.1, Depth Pro, Big-LaMa/SDXL/FLUX, Marigold IID
+│   └── exporters/                # Multi-layer .PSD, Three.js HTML, 6-DOF 3D Camera, Live Relighting
+├── benchmarks/                   # Multi-domain evaluation (PSNR, SSIM, LPIPS, Seam Delta) & chart plotting
+├── notebooks/                    # 1-click Colab Pro launcher notebook
+├── docs/                         # Zero-GPU GitHub Pages interactive Three.js 3D demos
+├── assets/                       # Demo GIFs, MP4s, editable .PSD, and benchmark charts
+├── tests/                        # Automated unit test suite (run on GitHub Actions CI)
+└── .github/workflows/ci.yml      # Python 3.11 & 3.12 automated CI pipeline
+```
+
+---
+
 ## Running Unit Tests
 
 ```bash
@@ -157,7 +180,14 @@ python -m unittest discover -s tests -v
 
 ---
 
-## Limitations & Future Work
-* **Semi-transparent surfaces (glass, smoke, reflections):** Binary SAM 2.1 masks refined by Guided Filtering handle crisp edges and fur well, but true translucent layers benefit from dedicated matting backbones (e.g., ViTMatte) or end-to-end latent transparency models.
+## Limitations & Observed Edge Cases
+* **Thin-structure topology (bicycle spokes, fences, freestanding rooftop text):** Box-prompted SAM 2.1 can leave thin rooftop signs (e.g., `"KCB"` above a roofline) on the sky layer or fill open gaps inside bicycle wheel spokes with background pixels. Integrating negative point prompts or a dedicated alpha-matting head (e.g., ViTMatte) is the next planned upgrade.
+* **Semi-transparent surfaces (glass, smoke, reflections):** Binary masks refined by Guided Filtering handle crisp edges and fur well, but true translucent layers benefit from dedicated matting backbones or end-to-end latent transparency models.
 * **Extreme camera angles (>10° orbit):** Planar layered warping reveals disocclusion edges at large parallax angles; upgrading individual layers to depth-displaced 3D triangle meshes or 3D Gaussian Splats is the natural next step.
 * **Large foreground occlusions:** Big-LaMa excels at clean texture continuation without hallucinating extra objects, whereas diffusion fill (`FLUX.1-Fill-dev` / SDXL) is preferable when large structural geometry must be synthesized behind removed subjects.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

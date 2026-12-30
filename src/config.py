@@ -79,7 +79,8 @@ class PipelineConfig:
     marigold_denoising_steps: int = 4
     marigold_ensemble_size: int = 1
 
-    # Output & Misc
+    # Output & Input Hygiene
+    max_image_size: Optional[int] = 1600  # Auto-cap huge 12-50MP smartphone photos cleanly
     hf_token: Optional[str] = None
     background_blacklist: tuple[str, ...] = field(
         default_factory=lambda: (

@@ -42,7 +42,6 @@ def multi_scale_retinex(
 
     # Luminance channel for illumination estimation
     luma = 0.2126 * rgb[..., 0] + 0.7152 * rgb[..., 1] + 0.0722 * rgb[..., 2]
-    log_luma = np.log(luma + eps)
 
     # Multi-scale smooth illumination estimate
     illum_accum = np.zeros_like(luma, dtype=np.float32)

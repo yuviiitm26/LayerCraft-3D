@@ -5,10 +5,30 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "layercraft-3d"
 version = "3.0.0"
-description = "Zero-shot layered image decomposition, physics-based intrinsics, editable PSD export, and 3D perspective camera synthesis."
+description = "Zero-shot layered image decomposition into editable .PSD, physics-based intrinsics, 6-DOF 3D camera renders, and interactive Three.js scenes."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
+authors = [{ name = "Yuvraj Gosain" }]
+keywords = [
+    "computer-vision",
+    "layered-image-decomposition",
+    "sam2",
+    "depth-pro",
+    "inpainting",
+    "intrinsic-decomposition",
+    "threejs",
+    "photoshop-psd",
+]
+
+[project.scripts]
+layercraft = "cli:main"
+layercraft-studio = "app:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"

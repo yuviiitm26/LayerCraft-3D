@@ -6,7 +6,7 @@ import logging
 from typing import List, Optional, Tuple
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 from src.config import HardwareProfile, PipelineConfig, get_profile_config
 from src.exporters.compositing import compute_reconstruction_metrics, recomposite_scene
@@ -66,7 +66,13 @@ class LayerCraftPipeline:
         run_intrinsics: bool = True,
     ) -> SceneDecomposition:
         """Decompose a flat RGB image into depth-sorted RGBA layers, clean BG & intrinsics."""
-        rgb_image = image.convert("RGB")
+        rgb_image = ImageOps.exif_transpose(image).convert("RGB")
+        if self.config.max_image_size and max(rgb_image.size) > self.config.max_image_size:
+            rgb_image = rgb_image.copy()
+            rgb_image.thumbnail(
+                (self.config.max_image_size, self.config.max_image_size),
+                Image.Resampling.LANCZOS,
+            )
         image_np = np.array(rgb_image, dtype=np.uint8)
         profiler = VRAMProfiler(device=self.device)
 

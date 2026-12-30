@@ -1,0 +1,11 @@
+# Enforce consistent LF line endings across Windows, Linux, and Google Colab
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.mp4 binary
+*.psd binary
+*.pt binary
+*.zip binary
