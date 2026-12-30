@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "layercraft-3d"
+version = "3.0.0"
+description = "Zero-shot layered image decomposition, physics-based intrinsics, editable PSD export, and 3D perspective camera synthesis."
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

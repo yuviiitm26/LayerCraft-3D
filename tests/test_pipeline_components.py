@@ -1,0 +1,329 @@
+"""Unit tests covering every v2 bug fix, 3D camera motion, intrinsics, and PSD export."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from benchmarks.metrics import (
+    compute_alpha_edge_sharpness,
+    compute_inpainting_seam_continuity,
+)
+from src.config import HardwareProfile, get_profile_config
+from src.exporters.camera_3d import CameraPreset, generate_camera_frames, render_camera_animation
+from src.exporters.compositing import (
+    LayerEditState,
+    compute_reconstruction_metrics,
+    recomposite_scene,
+)
+from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.web3d_exporter import export_scene_to_web3d_html
+from src.stages.auto_tagger import filter_foreground_tags
+from src.stages.depth import colorize_depth_map, compute_layer_depth_score, normalize_depth_map
+from src.stages.detector import non_max_suppression, sanitize_prompt
+from src.stages.inpainter import composite_inpainted_region
+from src.stages.intrinsics import multi_scale_retinex
+from src.stages.segmenter import apply_mask_hierarchy, build_rgba_layer, guided_filter_alpha
+from src.types import DecomposedLayer, DetectedObject, SceneDecomposition, sanitize_label
+
+
+def _make_synthetic_scene(width: int = 320, height: int = 240) -> SceneDecomposition:
+    """Create a deterministic 2-layer synthetic scene (far circle + near rectangle)."""
+    # Gradient background
+    xx = np.linspace(40, 200, width, dtype=np.uint8)
+    yy = np.linspace(30, 180, height, dtype=np.uint8)
+    bg_arr = np.zeros((height, width, 3), dtype=np.uint8)
+    bg_arr[..., 0] = xx[None, :]
+    bg_arr[..., 1] = yy[:, None]
+    bg_arr[..., 2] = 110
+    clean_bg = Image.fromarray(bg_arr, mode="RGB")
+
+    # Far object (z=0): red box at left-center
+    mask_far = np.zeros((height, width), dtype=bool)
+    mask_far[60:160, 50:150] = True
+
+    # Near object (z=1): blue box overlapping far object on the right
+    mask_near = np.zeros((height, width), dtype=bool)
+    mask_near[90:190, 120:230] = True
+
+    # Apply hierarchy so far doesn't overlap near
+    cleaned_masks, _ = apply_mask_hierarchy([mask_far, mask_near], min_mask_pixels=50)
+    mask_far_clean, mask_near_clean = cleaned_masks
+
+    orig_arr = bg_arr.copy()
+    orig_arr[mask_far_clean] = [220, 60, 50]
+    orig_arr[mask_near_clean] = [40, 110, 230]
+    orig_img = Image.fromarray(orig_arr, mode="RGB")
+
+    iid = multi_scale_retinex(orig_img)
+    albedo_np = np.array(iid.albedo)
+    shading_np = np.array(iid.shading)
+    resid_np = np.array(iid.residual)
+
+    def _rgba_from(rgb: np.ndarray, alpha: np.ndarray) -> Image.Image:
+        out = np.zeros((height, width, 4), dtype=np.uint8)
+        out[..., :3] = rgb
+        out[..., 3] = np.clip(alpha * 255.0, 0, 255).astype(np.uint8)
+        return Image.fromarray(out, mode="RGBA")
+
+    alpha_far = mask_far_clean.astype(np.float32)
+    alpha_near = mask_near_clean.astype(np.float32)
+
+    layer_far = DecomposedLayer(
+        z_index=0,
+        label="red box",
+        layer_id="red_box_0",
+        confidence=0.92,
+        box_xyxy=(50.0, 60.0, 150.0, 160.0),
+        binary_mask=mask_far_clean,
+        alpha_mask=alpha_far,
+        rgba_image=build_rgba_layer(orig_arr, alpha_far),
+        depth_score=0.35,
+        metric_depth_m=4.5,
+        albedo=_rgba_from(albedo_np, alpha_far),
+        shading=_rgba_from(shading_np, alpha_far),
+        residual=_rgba_from(resid_np, alpha_far),
+    )
+    layer_near = DecomposedLayer(
+        z_index=1,
+        label="blue box",
+        layer_id="blue_box_0",
+        confidence=0.96,
+        box_xyxy=(120.0, 90.0, 230.0, 190.0),
+        binary_mask=mask_near_clean,
+        alpha_mask=alpha_near,
+        rgba_image=build_rgba_layer(orig_arr, alpha_near),
+        depth_score=0.88,
+        metric_depth_m=1.5,
+        albedo=_rgba_from(albedo_np, alpha_near),
+        shading=_rgba_from(shading_np, alpha_near),
+        residual=_rgba_from(resid_np, alpha_near),
+    )
+
+    depth_norm = np.full((height, width), 0.1, dtype=np.float32)
+    depth_norm[mask_far_clean] = 0.35
+    depth_norm[mask_near_clean] = 0.88
+
+    return SceneDecomposition(
+        original_image=orig_img,
+        clean_background=clean_bg,
+        layers=[layer_far, layer_near],
+        depth_map_normalized=depth_norm,
+        depth_map_visual=colorize_depth_map(depth_norm),
+        prompt_used="red box. blue box.",
+        focal_length_px=280.0,
+        bg_albedo=iid.albedo,
+        bg_shading=iid.shading,
+        bg_residual=iid.residual,
+    )
+
+
+class TestLayerCraftCore(unittest.TestCase):
+    def test_sanitize_label_and_prompt(self):
+        self.assertEqual(sanitize_label("remote control/TV #1"), "remote_control_tv_1")
+        self.assertEqual(sanitize_label("   "), "object")
+
+        cleaned = sanitize_prompt("Cat, Remote Control. background. Sky. cat.")
+        self.assertEqual(cleaned, "cat. remote control.")
+        self.assertNotIn("background", cleaned)
+        self.assertNotIn("sky", cleaned)
+
+        tags = filter_foreground_tags(["Person", "blue sky", "background", "dog", "person"], ["sky", "background"])
+        self.assertEqual(tags, ["person", "dog"])
+
+    def test_nms_and_area_filters(self):
+        dets = [
+            DetectedObject("cat", 0.95, (50, 50, 150, 150)),
+            DetectedObject("animal", 0.70, (52, 52, 148, 148)),  # High IoU duplicate -> drop
+            DetectedObject("background", 0.99, (0, 0, 640, 480)),  # 100% area -> drop
+            DetectedObject("speck", 0.90, (10, 10, 12, 12)),  # Tiny noise -> drop
+            DetectedObject("remote", 0.85, (300, 200, 420, 260)),  # Valid distinct -> keep
+        ]
+        kept = non_max_suppression(dets, image_size=(640, 480), iou_threshold=0.55)
+        self.assertEqual([d.label for d in kept], ["cat", "remote"])
+
+    def test_depth_normalization_metric_vs_disparity(self):
+        # Apple Depth Pro convention: smaller meters = closer to camera
+        metric_m = np.full((100, 100), 10.0, dtype=np.float32)
+        metric_m[20:40, 20:40] = 1.5  # Close object
+        metric_m[60:80, 60:80] = 5.0  # Mid object
+        norm_metric = normalize_depth_map(metric_m, is_metric_distance=True)
+
+        mask_close = np.zeros((100, 100), dtype=bool)
+        mask_close[20:40, 20:40] = True
+        mask_mid = np.zeros((100, 100), dtype=bool)
+        mask_mid[60:80, 60:80] = True
+        self.assertGreater(
+            compute_layer_depth_score(norm_metric, mask_close),
+            compute_layer_depth_score(norm_metric, mask_mid),
+        )
+
+        # Depth Anything V2 convention: larger disparity = closer to camera
+        disp = np.full((100, 100), 1.0, dtype=np.float32)
+        disp[20:40, 20:40] = 10.0  # Close object
+        disp[60:80, 60:80] = 4.0  # Mid object
+        norm_disp = normalize_depth_map(disp, is_metric_distance=False)
+        self.assertGreater(
+            compute_layer_depth_score(norm_disp, mask_close),
+            compute_layer_depth_score(norm_disp, mask_mid),
+        )
+
+    def test_mask_hierarchy_eliminates_overlap(self):
+        m_far = np.zeros((100, 100), dtype=bool)
+        m_far[10:70, 10:70] = True
+        m_near = np.zeros((100, 100), dtype=bool)
+        m_near[30:90, 30:90] = True
+
+        cleaned, kept = apply_mask_hierarchy([m_far, m_near], min_mask_pixels=50)
+        self.assertEqual(kept, [0, 1])
+        # Zero overlapping pixels between far and near layers
+        self.assertEqual(int((cleaned[0] & cleaned[1]).sum()), 0)
+        # Near layer keeps 100% of its pixels
+        self.assertEqual(int(cleaned[1].sum()), int(m_near.sum()))
+
+    def test_guided_filter_alpha_bounds(self):
+        img = np.zeros((120, 160, 3), dtype=np.uint8)
+        img[30:90, 40:120] = [200, 120, 60]
+        mask = np.zeros((120, 160), dtype=bool)
+        mask[30:90, 40:120] = True
+
+        alpha = guided_filter_alpha(img, mask, radius=3)
+        self.assertEqual(alpha.shape, (120, 160))
+        self.assertGreaterEqual(float(alpha.min()), 0.0)
+        self.assertLessEqual(float(alpha.max()), 1.0)
+        # Solid interior opaque, far exterior transparent
+        self.assertAlmostEqual(float(alpha[60, 80]), 1.0, places=3)
+        self.assertAlmostEqual(float(alpha[5, 5]), 0.0, places=3)
+
+    def test_native_res_masked_compositing_fixes_v2_sd_bug(self):
+        # Original 640x480 canvas
+        base_np = np.full((480, 640, 3), 80, dtype=np.uint8)
+        base_np[10:40, 10:40] = [255, 10, 200]  # Unmasked landmark pixel region
+        base_img = Image.fromarray(base_np, mode="RGB")
+
+        # Simulated SD 1.5 output shrunk to 512x512 with color shift everywhere
+        shrunk_inpaint = Image.fromarray(np.full((512, 512, 3), 210, dtype=np.uint8), mode="RGB")
+
+        mask = np.zeros((480, 640), dtype=bool)
+        mask[200:320, 260:400] = True
+
+        out = composite_inpainted_region(
+            base_img,
+            shrunk_inpaint,
+            mask,
+            dilation_px=11,
+            feather_px=5,
+        )
+        # 1. Exact native resolution preserved
+        self.assertEqual(out.size, (640, 480))
+        out_np = np.array(out)
+        # 2. Unmasked pixels remain bit-for-bit identical (zero repeated VAE blur!)
+        np.testing.assert_array_equal(out_np[10:40, 10:40], base_np[10:40, 10:40])
+        # 3. Masked core received the inpainted fill
+        self.assertGreater(int(out_np[260, 330, 0]), 200)
+
+    def test_multi_scale_retinex_valid_and_non_collapsing(self):
+        arr = np.zeros((128, 128, 3), dtype=np.uint8)
+        arr[:, :64] = [230, 20, 20]  # Saturated pure red (used to clip/break in v2!)
+        arr[:, 64:] = [30, 40, 50]  # Dark matte patch
+        img = Image.fromarray(arr, mode="RGB")
+
+        iid = multi_scale_retinex(img)
+        self.assertEqual(iid.albedo.size, (128, 128))
+        self.assertEqual(iid.shading.size, (128, 128))
+        self.assertEqual(iid.residual.size, (128, 128))
+        albedo_np = np.array(iid.albedo)
+        # Pure red region should still clearly be red (R >> G, B), not clipped to white
+        self.assertGreater(float(albedo_np[64, 32, 0]), float(albedo_np[64, 32, 1]) + 80.0)
+
+    def test_live_recompositing_relighting_and_reconstruction_metrics(self):
+        scene = _make_synthetic_scene()
+        recomp = recomposite_scene(scene)
+        metrics = compute_reconstruction_metrics(scene.original_image, recomp)
+        self.assertGreater(metrics["reconstruction_psnr_db"], 45.0)
+        self.assertGreater(metrics["reconstruction_ssim"], 0.99)
+
+        # Hiding near layer reveals clean background pixels underneath
+        hidden = recomposite_scene(scene, edits={"blue_box_0": LayerEditState(visible=False)})
+        self.assertFalse(np.array_equal(np.array(hidden), np.array(recomp)))
+
+        # Physics-based relighting visibly shifts luminance without crashing
+        relit = recomposite_scene(
+            scene,
+            edits={"blue_box_0": LayerEditState(exposure=1.5, warmth=0.6, specular_boost=1.4)},
+        )
+        self.assertFalse(np.array_equal(np.array(relit), np.array(recomp)))
+
+    def test_3d_camera_presets_produce_real_motion(self):
+        scene = _make_synthetic_scene()
+        for preset in CameraPreset:
+            frames = generate_camera_frames(scene, preset=preset, num_frames=12, amplitude=1.0)
+            self.assertEqual(len(frames), 12)
+            self.assertEqual(frames[0].shape, (240, 320, 3))
+            # Verify frames are NOT identical (fixes v2 silent static GIF bug!)
+            frame_diff = float(np.mean(np.abs(frames[0].astype(float) - frames[3].astype(float))))
+            self.assertGreater(frame_diff, 0.5, f"Preset {preset} produced static frames!")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gif_path = render_camera_animation(
+                scene,
+                Path(tmp) / "orbit_test.gif",
+                preset=CameraPreset.ORBIT,
+                num_frames=10,
+                fps=15,
+            )
+            self.assertTrue(gif_path.exists())
+            self.assertGreater(gif_path.stat().st_size, 1000)
+
+    def test_save_bundle_and_benchmark_metrics(self):
+        scene = _make_synthetic_scene()
+        with tempfile.TemporaryDirectory() as tmp:
+            meta_path = scene.save_bundle(Path(tmp) / "out", domain="synthetic")
+            self.assertTrue(meta_path.exists())
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(meta["layers"]), 2)
+            self.assertEqual(meta["layers"][0]["z_index"], 0)
+            self.assertEqual(meta["layers"][1]["z_index"], 1)
+
+        sharp = compute_alpha_edge_sharpness([l.alpha_mask for l in scene.layers])
+        self.assertGreater(sharp, 0.1)
+        seam = compute_inpainting_seam_continuity(scene.clean_background, scene.layers[0].binary_mask)
+        self.assertLess(seam, 30.0)
+
+    def test_hardware_profiles(self):
+        for profile in HardwareProfile:
+            cfg = get_profile_config(profile)
+            self.assertIsNotNone(cfg.detector_model_id)
+
+    def test_web3d_html_exporter(self):
+        scene = _make_synthetic_scene()
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = export_scene_to_web3d_html(scene, Path(tmp) / "scene_3d.html")
+            self.assertTrue(html_path.exists())
+            content = html_path.read_text(encoding="utf-8")
+            self.assertIn("three.module.js", content)
+            self.assertIn("red_box_0", content)
+            self.assertIn("blue_box_0", content)
+            self.assertIn("data:image/png;base64,", content)
+
+    @unittest.skipUnless(importlib.util.find_spec("psd_tools") is not None, "psd-tools not installed locally")
+    def test_psd_export_roundtrip(self):
+        from psd_tools import PSDImage
+
+        scene = _make_synthetic_scene()
+        with tempfile.TemporaryDirectory() as tmp:
+            psd_path = export_scene_to_psd(scene, Path(tmp) / "scene.psd", include_intrinsics=True)
+            self.assertTrue(psd_path.exists())
+            loaded = PSDImage.open(str(psd_path))
+            self.assertEqual(loaded.size, scene.original_image.size)
+            self.assertGreaterEqual(len(list(loaded)), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

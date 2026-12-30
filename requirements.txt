@@ -1,0 +1,36 @@
+# Core ML / Vision Dependencies (Python 3.10 - 3.13 compatible)
+torch>=2.2.0
+torchvision>=0.17.0
+transformers>=4.49.0
+diffusers>=0.32.0
+accelerate>=1.0.0
+safetensors>=0.4.3
+huggingface-hub>=0.27.0
+einops>=0.8.0
+timm>=1.0.0
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+
+# Image Processing, 3D Camera & PSD Export
+numpy>=1.26.0,<3.0.0
+opencv-python-headless>=4.10.0
+Pillow>=10.4.0
+scipy>=1.13.0
+psd-tools>=1.10.0
+imageio>=2.35.0
+imageio-ffmpeg>=0.5.1
+
+# Studio Web UI, CLI & Benchmarking
+gradio>=5.12.0
+pandas>=2.2.0
+matplotlib>=3.9.0
+requests>=2.32.0
+tqdm>=4.66.0
+scikit-image>=0.24.0
+lpips>=0.1.4
+
+# Optional: 4-bit quantization for FLUX.1-Fill-dev on L4 (24 GB)
+# bitsandbytes>=0.44.0
+
+# Development & Testing
+pytest>=8.3.0

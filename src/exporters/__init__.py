@@ -1,0 +1,22 @@
+"""Exporters and real-time compositing engines for LayerCraft 3D."""
+
+from src.exporters.camera_3d import CameraPreset, render_camera_animation
+from src.exporters.compositing import (
+    LayerEditState,
+    compute_reconstruction_metrics,
+    recomposite_scene,
+    relight_layer_rgba,
+)
+from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.web3d_exporter import export_scene_to_web3d_html
+
+__all__ = [
+    "LayerEditState",
+    "relight_layer_rgba",
+    "recomposite_scene",
+    "compute_reconstruction_metrics",
+    "export_scene_to_psd",
+    "export_scene_to_web3d_html",
+    "CameraPreset",
+    "render_camera_animation",
+]

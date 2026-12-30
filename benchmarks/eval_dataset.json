@@ -1,0 +1,30 @@
+[
+  {
+    "id": "indoor_cats",
+    "domain": "photorealistic_indoor",
+    "url": "http://images.cocodataset.org/val2017/000000039769.jpg",
+    "prompt": "cat. remote control. couch.",
+    "description": "Multi-object indoor scene with overlapping cats and remotes on textured sofa."
+  },
+  {
+    "id": "outdoor_truck",
+    "domain": "photorealistic_outdoor",
+    "url": "https://huggingface.co/datasets/hf-internal-testing/sam2-fixtures/resolve/main/truck.jpg",
+    "prompt": "truck. car. building.",
+    "description": "High-resolution outdoor street vehicle with complex background depth."
+  },
+  {
+    "id": "wildlife_tiger",
+    "domain": "portrait_fur",
+    "url": "https://huggingface.co/datasets/mishig/sample_images/resolve/main/tiger.jpg",
+    "prompt": "tiger. rock. grass.",
+    "description": "Fine fur boundaries testing guided alpha matting and depth separation."
+  },
+  {
+    "id": "graphic_diagram",
+    "domain": "graphic_vector",
+    "url": "https://raw.githubusercontent.com/huggingface/diffusers/main/docs/source/en/imgs/diffusers_library.jpg",
+    "prompt": "logo. box. icon. text.",
+    "description": "Flat vector/graphic layout testing domain generalization outside natural photos."
+  }
+]

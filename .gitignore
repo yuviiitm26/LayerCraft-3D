@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Model weights & local caches
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.bin
+.cache/
+
+# Generated run outputs (keep curated showcase files in assets/)
+outputs/
+benchmark_results/
+*.psd
+*.mp4
+*.gif
+!assets/**/*.gif
+!assets/**/*.mp4
+!assets/**/*.png
+!assets/**/*.jpg
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+.env

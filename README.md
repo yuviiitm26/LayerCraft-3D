@@ -1,0 +1,126 @@
+# LayerCraft 3D — Zero-Shot Layered Image Decomposition Studio
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/yuviiitm26/LayerCraft-3D/blob/main/notebooks/LayerCraft_Colab_Pro.ipynb)
+![Python 3.10–3.13](https://img.shields.io/badge/Python-3.10--3.13-blue)
+![PyTorch](https://img.shields.io/badge/PyTorch-2.2+-ee4c2c)
+![Gradio Studio](https://img.shields.io/badge/UI-Gradio%20Studio-orange)
+
+**LayerCraft 3D** decomposes any single flat 2D RGB image into **semantically labeled, metric-depth-sorted RGBA layers**, a **native-resolution inpainted background (LDI)**, **physics-based intrinsic maps** (*Albedo, Diffuse Shading, Non-Diffuse Residual*), an **editable multi-layer Photoshop `.psd`**, and **true 3D perspective camera animations** (*Orbit, Hitchcock Dolly Zoom, Parallax Pan, Rack Focus*).
+
+Built with adaptive GPU profiling to scale seamlessly from **Free Colab T4 (15 GB)** up to **Colab Pro L4 (24 GB) & A100 (40/80 GB)**.
+
+<!-- Once you run notebooks/LayerCraft_Colab_Pro.ipynb, commit your generated hero GIF to assets/hero_demo.gif and uncomment below: -->
+<!-- ![LayerCraft 3D Demo](assets/hero_demo.gif) -->
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A["Flat 2D Image"] --> B["0. Auto Scene Inventory<br/>(Florence-2 Large)"]
+    B --> C["1. Open-Vocab Detection<br/>(Grounding DINO Base + NMS)"]
+    C --> D["2. Metric Depth & FOV<br/>(Apple Depth Pro / DA-V2 Large)"]
+    D --> E["3. Segmentation & Hierarchy<br/>(SAM 2.1 Large + Guided Alpha)"]
+    E --> F["4. Native-Res LDI Inpainting<br/>(Big-LaMa / SDXL / FLUX.1-Fill)"]
+    F --> G["5. Physics Intrinsics<br/>(Marigold IID Lighting)"]
+    G --> H["Deliverables:<br/>.PSD + 3D Camera MP4/GIF<br/>+ Live Relight Studio"]
+```
+
+### Core Capabilities
+* **Autonomous Zero-Shot Detection:** Leave the prompt blank and `microsoft/Florence-2-large` automatically inventories foreground objects while filtering out background classes (`background`, `sky`, `wall`, `floor`), followed by class-agnostic NMS and containment pruning.
+* **Occlusion-Clean RGBA Layers:** `facebook/sam2.1-hiera-large` extracts crisp masks; after Z-ordering, nearer masks are subtracted from farther layers (`apply_mask_hierarchy`) and refined with an edge-preserving **Guided Filter** to prevent double-rendered halos.
+* **Metric Depth & Focal Length:** `apple/DepthPro-hf` estimates true metric depth (meters) and camera focal length, enabling **pinhole-camera 3D perspective warping** instead of flat horizontal sliding.
+* **Native-Resolution LDI Inpainting:** Peels layers front-to-back while strictly compositing only the dilated, feathered mask back onto the original `(W, H)` canvas—eliminating aspect-ratio distortion and repeated VAE blur. Includes a dependency-free **Big-LaMa** TorchScript runner, **SDXL Inpainting**, and **FLUX.1-Fill-dev**.
+* **Physics-Based Intrinsic Decomposition:** Replaces luminance heuristics with **`prs-eth/marigold-iid-lighting-v1-1`** (Albedo, Diffuse Shading, Non-Diffuse Residual) + a true **Multi-Scale Retinex** CPU fallback, enabling real-time per-layer relighting (`<50 ms`).
+* **Real Production Exports:**
+  * **Editable `.psd` (`psd-tools`):** Opens directly in Adobe Photoshop, [Photopea](https://www.photopea.com), or GIMP with Z-ordered transparent layers + hidden `MULTIPLY` shading and `LINEAR_DODGE` specular layers.
+  * **Standalone Three.js 3D HTML Viewer (`scene_3d.html`):** Single zero-GPU file you can host free on GitHub Pages—supports mouse/touch 3D parallax, an interactive **Exploded 3D Layers** slider, auto-orbit, and live layer visibility toggles.
+  * **6-DOF 3D Camera Engine:** Exports 60fps MP4 or looping GIF for **3D Orbit**, **Hitchcock Dolly Zoom**, **Parallax Pan**, and **Rack Focus Bokeh**.
+
+---
+
+## Hardware Profiles & VRAM Orchestration
+
+LayerCraft 3D automatically inspects GPU VRAM (`--profile auto`) and tunes model selection + memory lifecycle:
+
+| Profile | Target GPU | Detection & Seg | Depth | Inpainter | Intrinsics | Memory Strategy |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`a100_max`** | Colab Pro A100 (40–80 GB) | Grounding DINO Base + SAM 2.1 Large | Apple Depth Pro | SDXL / FLUX.1-Fill (`bf16`) | Marigold IID (ensemble=3) | CPU-RAM cache (fast GPU swap) |
+| **`l4_balanced`** | Colab Pro L4 (24 GB) | Grounding DINO Base + SAM 2.1 Large | Apple Depth Pro | Big-LaMa / SDXL (`bf16`) | Marigold IID (ensemble=1) | CPU-RAM cache |
+| **`t4_compat`** | Free Colab T4 (15 GB) | Grounding DINO Tiny + SAM ViT-B | Depth Anything V2 Small | Big-LaMa (`fp16`) | Marigold IID (2-step) | Strict sequential unload (~9 MB residual) |
+| **`cpu_fast`** | Local CPU / CI | Grounding DINO Tiny + SAM ViT-B | Depth Anything V2 Small | OpenCV Telea | Multi-Scale Retinex | Low-RAM CPU |
+
+---
+
+## Quickstart
+
+### Option 1: Google Colab Pro (Recommended — 1 Click)
+Click the **Open in Colab** badge at the top to launch [`notebooks/LayerCraft_Colab_Pro.ipynb`](notebooks/LayerCraft_Colab_Pro.ipynb) on an **A100** or **L4** GPU.
+
+### Option 2: Local Installation
+```bash
+git clone https://github.com/yuviiitm26/LayerCraft-3D.git
+cd LayerCraft-3D
+pip install -r requirements.txt
+```
+
+### Launch the 4-Tab Interactive Studio
+```bash
+python app.py --profile auto --share
+```
+1. **Tab 1 — Decompose & Inspect:** Auto-detect or custom-prompt any image, inspect RGBA layers, depth map, intrinsics, and per-stage VRAM telemetry.
+2. **Tab 2 — Live Layer Editor & Relighting:** Drag, scale, hide (instant object removal), blur, or physically relight any layer in `<50 ms` without re-running models.
+3. **Tab 3 — 3D Cinematic Camera:** Render Orbit, Dolly Zoom, Parallax Pan, or Rack Focus as `.mp4` or `.gif`.
+4. **Tab 4 — Export `.PSD` & `.ZIP`:** Download an editable Photoshop `.psd` or full PNG + JSON bundle.
+
+### Command-Line Usage
+```bash
+python cli.py path/to/image.jpg \
+  --profile auto \
+  --inpainter lama \
+  --export-psd \
+  --export-web3d \
+  --camera orbit \
+  --camera-format mp4 \
+  --output-dir outputs/my_scene
+```
+
+---
+
+## Scientific Benchmark: Modular vs. End-to-End (`Qwen-Image-Layered`)
+
+Run the multi-domain evaluation suite comparing **LayerCraft Modular** against **`Qwen/Qwen-Image-Layered`** on Reconstruction PSNR, SSIM, Alpha Edge Sharpness, Inpainting Seam Continuity, LPIPS, Latency, and Peak VRAM:
+
+```bash
+# On Colab Pro A100 / L4:
+python -m benchmarks.evaluate --profile auto --inpainter lama --export-showcase --include-qwen
+python -m benchmarks.plot_results --input benchmark_results/summary.json --output-dir assets
+```
+
+---
+
+## Engineering Post-Mortem: Key v2 → v3 Fixes
+
+Upgrading from the original notebook prototype resolved six real production bugs:
+1. **Silent Static Parallax GIF:** v2 saved `2_{domain}_layer_*.png` while `create_parallax_gif()` globbed `2_layer_*.png`, silently generating empty static GIFs. Fixed by reading Z-sorted layer objects directly in memory.
+2. **Inpainting Resolution Drift & VAE Blur:** v2 ran Stable Diffusion 1.5 at default 512×512 across every layer pass, shrinking/misaligning masks and degrading unmasked pixels. Fixed via native-resolution masked compositing (`composite_inpainted_region`).
+3. **Python 3.13 Dependency Crash:** `simple-lama-inpainting` pinned `Pillow 9.5` and crashed during pip install. Replaced with a native 50-line TorchScript Big-LaMa runner.
+4. **Full-Frame `"background."` Detections:** Prompting Grounding DINO with `"background."` caused full-image foreground boxes. Fixed via prompt sanitization + area ratio filtering (`[0.4%, 92%]`).
+5. **Overlapping Layer Ghost Halos:** Added depth-ordered hierarchical mask subtraction (`apply_mask_hierarchy`) and Guided Filter alpha refinement.
+6. **Chromaticity Clipping in Intrinsics:** Replaced `RGB / luma` with Marigold IID Lighting diffusion + proper log-space Multi-Scale Retinex.
+
+---
+
+## Running Unit Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+---
+
+## Limitations & Future Work
+* **Semi-transparent surfaces (glass, smoke, reflections):** Binary SAM 2.1 masks refined by Guided Filtering handle crisp edges and fur well, but true translucent layers benefit from dedicated matting backbones (e.g., ViTMatte) or end-to-end latent transparency models.
+* **Extreme camera angles (>10° orbit):** Planar layered warping reveals disocclusion edges at large parallax angles; upgrading individual layers to depth-displaced 3D triangle meshes or 3D Gaussian Splats is the natural next step.
+* **Large foreground occlusions:** Big-LaMa excels at clean texture continuation without hallucinating extra objects, whereas diffusion fill (`FLUX.1-Fill-dev` / SDXL) is preferable when large structural geometry must be synthesized behind removed subjects.
