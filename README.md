@@ -15,8 +15,24 @@ Built with adaptive GPU profiling to scale seamlessly from **Free Colab T4 (15 G
 </p>
 <p align="center">
   <em>Single flat 2D image decomposed into 4 depth-sorted RGBA layers + Big-LaMa clean background and rendered via 3D pinhole perspective warping.</em><br/>
-  <a href="https://yuviiitm26.github.io/LayerCraft-3D/"><strong>Try the Live Interactive Three.js 3D Viewer (Exploded Layers + Layer Toggles) →</strong></a>
+  <a href="https://yuviiitm26.github.io/LayerCraft-3D/"><strong>Live 3D Viewer (Indoor Demo)</strong></a> &nbsp;·&nbsp;
+  <a href="https://yuviiitm26.github.io/LayerCraft-3D/campus.html"><strong>Live 3D Viewer (Real Android Photo)</strong></a> &nbsp;·&nbsp;
+  <a href="assets/campus_layers.psd"><strong>Download Editable .PSD</strong></a>
 </p>
+
+---
+
+## Real-World Smartphone Demo (Unedited Android Photo)
+
+Tested directly on an everyday Android RGB photo (no LiDAR, no depth sensor):
+
+<p align="center">
+  <img src="assets/campus_orbit.gif" alt="LayerCraft 3D Real Android Campus Photo Orbit" width="75%" />
+</p>
+
+* **Interactive 3D Viewer:** [yuviiitm26.github.io/LayerCraft-3D/campus.html](https://yuviiitm26.github.io/LayerCraft-3D/campus.html)
+* **Editable Multi-Layer Photoshop File:** [`assets/campus_layers.psd`](assets/campus_layers.psd) *(open directly in Photoshop or [Photopea.com](https://www.photopea.com))*
+* **6-DOF Camera Renders:** [`assets/campus_dolly_zoom.mp4`](assets/campus_dolly_zoom.mp4) · [`assets/campus_rack_focus.mp4`](assets/campus_rack_focus.mp4)
 
 ---
 

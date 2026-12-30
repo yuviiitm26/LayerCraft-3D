@@ -28,6 +28,7 @@ benchmark_results/
 !assets/**/*.mp4
 !assets/**/*.png
 !assets/**/*.jpg
+!assets/**/*.psd
 
 # Notebooks & OS
 .ipynb_checkpoints/
