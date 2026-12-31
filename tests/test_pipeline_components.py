@@ -22,10 +22,18 @@ from src.exporters.compositing import (
     compute_reconstruction_metrics,
     recomposite_scene,
 )
+from cli import collect_input_images
 from comfyui_nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
 from comfyui_nodes.nodes import LayerCraftExportGLB, LayerCraftPromptEdit
-from mcp_server import edit_scene_prompt_tool, export_glb_3d_tool
+from mcp_server import (
+    edit_scene_prompt_tool,
+    export_after_effects_tool,
+    export_glb_3d_tool,
+    export_ora_tool,
+)
+from src.exporters.ae_exporter import export_scene_to_after_effects
 from src.exporters.glb_exporter import export_scene_to_glb
+from src.exporters.ora_exporter import export_scene_to_ora
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import generate_prompt_video_frames, render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
@@ -371,6 +379,48 @@ class TestLayerCraftCore(unittest.TestCase):
             glb_res = json.loads(export_glb_3d_tool(str(html_src), str(Path(tmp) / "mcp_out.glb")))
             self.assertEqual(glb_res["status"], "ok")
             self.assertTrue(Path(glb_res["glb_path"]).exists())
+
+            ora_res = json.loads(export_ora_tool(str(html_src), str(Path(tmp) / "mcp_out.ora")))
+            self.assertEqual(ora_res["status"], "ok")
+            self.assertTrue(Path(ora_res["ora_path"]).exists())
+
+            ae_res = json.loads(export_after_effects_tool(str(html_src), str(Path(tmp) / "mcp_ae")))
+            self.assertEqual(ae_res["status"], "ok")
+            self.assertTrue(Path(ae_res["jsx_script"]).exists())
+
+    def test_after_effects_jsx_and_openraster_ora_exporters(self):
+        import zipfile
+
+        scene = _make_synthetic_scene()
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. OpenRaster .ORA (Krita / GIMP)
+            ora_path = export_scene_to_ora(scene, Path(tmp) / "scene.ora", include_intrinsics=True)
+            self.assertTrue(ora_path.exists())
+            with zipfile.ZipFile(ora_path, "r") as zf:
+                names = zf.namelist()
+                self.assertEqual(names[0], "mimetype")
+                self.assertEqual(zf.read("mimetype"), b"image/openraster")
+                self.assertIn("stack.xml", names)
+                self.assertIn("mergedimage.png", names)
+                self.assertIn("Thumbnails/thumbnail.png", names)
+
+            # 2. Adobe After Effects .JSX 3D Auto-Importer
+            ae_dir = Path(tmp) / "ae_export"
+            jsx_path = export_scene_to_after_effects(scene, ae_dir)
+            self.assertTrue(jsx_path.exists())
+            jsx_text = jsx_path.read_text(encoding="utf-8")
+            self.assertIn("addCamera", jsx_text)
+            self.assertIn("threeDLayer = true", jsx_text)
+            self.assertTrue((ae_dir / "ae_layers" / "00_clean_background.png").exists())
+
+            # 3. Batch CLI directory collector
+            batch_dir = Path(tmp) / "batch_in"
+            batch_dir.mkdir()
+            scene.original_image.save(batch_dir / "img1.png")
+            scene.original_image.save(batch_dir / "img2.jpg")
+            (batch_dir / "notes.txt").write_text("ignore me", encoding="utf-8")
+            found = collect_input_images(batch_dir)
+            self.assertEqual([p.name for p in found], ["img1.png", "img2.jpg"])
 
     def test_prompt_to_edit_and_video_director(self):
         scene = _make_synthetic_scene()

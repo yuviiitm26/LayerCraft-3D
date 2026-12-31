@@ -59,7 +59,9 @@ flowchart LR
 * **Prompt-to-Edit & Prompt-to-Video Director (Zero/Low-VRAM):** Edit any decomposed scene via natural language (e.g., *"remove cart, blur background like a DSLR, warm sunset on person, and shoot a 4s dolly zoom video"*) using a **0 MB VRAM deterministic NLU parser** or an optional **tiny local SLM (`Qwen/Qwen2.5-0.5B-Instruct`, ~1 GB VRAM)**—no heavy 70B LLM or paid API needed.
 * **Depth-Guided Negative Points:** Automatically samples negative background points inside open bounding boxes (e.g., bicycle wheels) using Apple Depth Pro's metric map before SAM 2.1 segmentation.
 * **Real Production Exports:**
-  * **Editable `.psd` (`psd-tools`):** Opens directly in Adobe Photoshop, [Photopea](https://www.photopea.com), or GIMP with Z-ordered transparent layers + hidden `MULTIPLY` shading and `LINEAR_DODGE` specular layers.
+  * **Editable `.psd` (`psd-tools`) & OpenRaster `.ora`:** Opens directly in Adobe Photoshop, [Photopea](https://www.photopea.com), **Krita**, or **GIMP** with Z-ordered transparent layers + hidden `MULTIPLY` shading and `LINEAR_DODGE` specular layers.
+  * **Blender / Unity / Unreal `.glb` (glTF 2.0):** Exports depth-displaced 3D layer meshes + matched camera FOV with zero extra dependencies.
+  * **After Effects 3D Auto-Importer (`.jsx`):** Generates an ExtendScript that 1-click builds a 3D comp, Z-positioned layers, and a keyframed 3D Camera in After Effects.
   * **True 3D Depth-Displaced Three.js Viewer (`scene_3d.html`):** Single zero-GPU file hostable free on GitHub Pages—combines subdivided `128×96` **depth-displaced 3D mesh relief** with mouse/touch 3D parallax, **Exploded 3D Layers**, auto-orbit, and live layer toggles.
   * **Keyframed 6-DOF 3D Video Engine:** Smoothly animates prompt-driven edits (object fade-out removal, sunset relighting, DSLR bokeh) combined with **3D Orbit**, **Hitchcock Dolly Zoom**, **Parallax Pan**, and **Rack Focus** into `.mp4`/`.gif`.
 
@@ -125,13 +127,12 @@ python app.py --profile auto --share
 
 ### Command-Line Usage
 ```bash
-python cli.py path/to/image.jpg \
+# Single image OR batch folder (`./products/`) with all industry exporters:
+python cli.py path/to/image_or_folder \
   --profile auto \
   --inpainter lama \
   --edit-prompt "remove cart, blur background like a DSLR, warm sunset on person, dolly zoom video" \
-  --export-psd \
-  --export-glb \
-  --export-web3d \
+  --export-psd --export-ora --export-glb --export-ae --export-web3d \
   --output-dir outputs/my_scene
 ```
 
@@ -187,9 +188,11 @@ LayerCraft-3D/
 │   ├── memory.py                 # VRAM profiler & CPU-RAM model lifecycle cache
 │   ├── pipeline.py               # Orchestrator + EXIF/resolution hygiene + PSNR/SSIM QA
 │   ├── stages/                   # Florence-2, Grounding DINO, SAM 2.1, Depth Pro, Big-LaMa/SDXL/FLUX, Marigold IID
-│   └── exporters/                # Multi-layer .PSD, glTF 2.0 .GLB, Three.js HTML, 6-DOF 3D Camera, Live Relighting
+│   └── exporters/                # .PSD, .ORA (Krita/GIMP), .GLB (Blender/Unity), .JSX (After Effects), Three.js 3D, 6-DOF Video
 ├── comfyui_nodes/                # Drop-in ComfyUI custom nodes (Decompose, PromptEdit, ExportPSD, ExportGLB)
-├── mcp_server.py                 # Headless FastMCP agent server for Cursor, Claude & Antigravity
+├── mcp_server.py                 # Headless FastMCP agent server (7 tools) for Cursor, Claude & Antigravity
+├── spaces/app_spaces.py          # Hugging Face Spaces entrypoint (preloaded 0-GPU Studio)
+├── Dockerfile                    # Production container for Studio or MCP deployment
 ├── benchmarks/                   # Multi-domain evaluation (PSNR, SSIM, LPIPS, Seam Delta) & chart plotting
 ├── notebooks/                    # 1-click Colab Pro launcher notebook
 ├── docs/                         # Zero-GPU GitHub Pages interactive Three.js 3D demos

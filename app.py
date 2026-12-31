@@ -14,9 +14,11 @@ import pandas as pd
 from PIL import Image
 
 from src.config import HardwareProfile, get_profile_config
+from src.exporters.ae_exporter import export_scene_to_after_effects
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
 from src.exporters.compositing import LayerEditState, recomposite_scene
 from src.exporters.glb_exporter import export_scene_to_glb
+from src.exporters.ora_exporter import export_scene_to_ora
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html, load_scene_from_web3d_html
@@ -251,12 +253,16 @@ def build_studio_app(
                     label="Include hidden Albedo / Shading (Multiply) / Residual (Linear Dodge) layers in .PSD",
                 )
                 with gr.Row():
-                    export_psd_btn = gr.Button("Generate Editable .PSD", variant="primary")
-                    export_glb_btn = gr.Button("Generate 3D .GLB (Blender/Unity)", variant="secondary")
-                    export_web3d_btn = gr.Button("Generate Interactive 3D HTML", variant="secondary")
-                    export_zip_btn = gr.Button("Generate Full Asset .ZIP")
+                    export_psd_btn = gr.Button("Editable .PSD (Photoshop)", variant="primary")
+                    export_ora_btn = gr.Button("OpenRaster .ORA (Krita/GIMP)", variant="secondary")
+                    export_glb_btn = gr.Button("3D .GLB (Blender/Unity)", variant="secondary")
+                    export_ae_btn = gr.Button("After Effects 3D (.ZIP)", variant="secondary")
+                    export_web3d_btn = gr.Button("3D Web Viewer (.HTML)", variant="secondary")
+                    export_zip_btn = gr.Button("Full Asset .ZIP")
                 psd_file_out = gr.File(label="Editable Multi-Layer .PSD")
+                ora_file_out = gr.File(label="OpenRaster .ORA (Krita / GIMP)")
                 glb_file_out = gr.File(label="3D Scene .GLB (Blender / Unity / Unreal / Windows 3D Viewer)")
+                ae_file_out = gr.File(label="After Effects 3D Auto-Importer Package (.JSX + Layers .ZIP)")
                 web3d_file_out = gr.File(label="Standalone Three.js Interactive 3D Viewer (.HTML)")
                 zip_file_out = gr.File(label="Full PNG + JSON Bundle (.ZIP)")
 
@@ -589,6 +595,34 @@ def build_studio_app(
             return str(glb_path)
 
         export_glb_btn.click(fn=on_export_glb, inputs=[scene_state], outputs=[glb_file_out])
+
+        def on_export_ora(scene, include_intr):
+            if scene is None:
+                raise gr.Error("Decompose an image in Tab 1 first.")
+            tmp_dir = Path(tempfile.mkdtemp(prefix="layercraft_ora_"))
+            ora_path = export_scene_to_ora(
+                scene, tmp_dir / "layercraft_scene.ora", include_intrinsics=bool(include_intr)
+            )
+            return str(ora_path)
+
+        export_ora_btn.click(
+            fn=on_export_ora, inputs=[scene_state, include_intrinsics_cb], outputs=[ora_file_out]
+        )
+
+        def on_export_ae(scene):
+            if scene is None:
+                raise gr.Error("Decompose an image in Tab 1 first.")
+            tmp_dir = Path(tempfile.mkdtemp(prefix="layercraft_ae_"))
+            ae_dir = tmp_dir / "ae_project"
+            export_scene_to_after_effects(scene, ae_dir)
+            zip_path = tmp_dir / "layercraft_after_effects_3d.zip"
+            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for p in ae_dir.rglob("*"):
+                    if p.is_file():
+                        zf.write(p, p.relative_to(ae_dir))
+            return str(zip_path)
+
+        export_ae_btn.click(fn=on_export_ae, inputs=[scene_state], outputs=[ae_file_out])
 
         def on_export_web3d(scene):
             if scene is None:

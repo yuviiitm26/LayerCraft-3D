@@ -60,6 +60,8 @@ def refine_alpha_mask(
     binary_mask: np.ndarray,
     mode: str = "guided",
     radius: int = 3,
+    birefnet_model_id: str = "ZhengPeng7/BiRefNet",
+    device: str = "cpu",
 ) -> np.ndarray:
     """Produce a refined float32 alpha matte in [0, 1]."""
     if mode == "none":
@@ -68,6 +70,43 @@ def refine_alpha_mask(
         k = max(3, radius * 2 + 1)
         blurred = cv2.GaussianBlur(binary_mask.astype(np.float32), (k, k), 0)
         return np.clip(blurred, 0.0, 1.0)
+    if mode == "birefnet":
+        try:
+            import torch
+            from torchvision import transforms
+            from transformers import AutoModelForImageSegmentation
+
+            ys, xs = np.where(binary_mask)
+            if ys.size > 0:
+                h, w = binary_mask.shape
+                pad = 24
+                y1, y2 = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad)
+                x1, x2 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad)
+                crop_pil = Image.fromarray(image_rgb[y1:y2, x1:x2], mode="RGB")
+
+                model = AutoModelForImageSegmentation.from_pretrained(
+                    birefnet_model_id, trust_remote_code=True
+                ).to(device)
+                model.eval()
+                tf = transforms.Compose(
+                    [
+                        transforms.Resize((1024, 1024)),
+                        transforms.ToTensor(),
+                        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+                    ]
+                )
+                inp = tf(crop_pil).unsqueeze(0).to(device)
+                with torch.no_grad():
+                    preds = model(inp)[-1].sigmoid().cpu()[0, 0].numpy()
+                del model
+                matte_crop = cv2.resize(preds, (x2 - x1, y2 - y1), interpolation=cv2.INTER_LINEAR)
+                full_alpha = np.zeros((h, w), dtype=np.float32)
+                # Intersect BiRefNet high-res detail with dilated SAM box mask
+                dilated = cv2.dilate(binary_mask.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+                full_alpha[y1:y2, x1:x2] = matte_crop
+                return np.where(dilated, np.clip(full_alpha, 0.0, 1.0), 0.0).astype(np.float32)
+        except Exception as exc:
+            logger.warning("BiRefNet matting unavailable (%s); falling back to Guided Filter.", exc)
     return guided_filter_alpha(image_rgb, binary_mask, radius=max(2, radius))
 
 

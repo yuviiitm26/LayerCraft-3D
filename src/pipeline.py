@@ -175,6 +175,8 @@ class LayerCraftPipeline:
                 mask,
                 mode=self.config.alpha_refinement,
                 radius=self.config.alpha_feather_radius,
+                birefnet_model_id=self.config.birefnet_model_id,
+                device=self.device,
             )
             rgba_img = build_rgba_layer(image_np, alpha)
 

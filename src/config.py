@@ -46,7 +46,8 @@ class PipelineConfig:
     subtract_occluding_masks: bool = True
     use_depth_negative_points: bool = True  # Auto-sample negative bg points inside open boxes (e.g. bike wheels)
     min_mask_pixels: int = 150
-    alpha_refinement: Literal["guided", "feather", "none"] = "guided"
+    alpha_refinement: Literal["guided", "birefnet", "feather", "none"] = "guided"
+    birefnet_model_id: str = "ZhengPeng7/BiRefNet"
     alpha_feather_radius: int = 3
 
     # Stage 3: Monocular Depth & Focal Length

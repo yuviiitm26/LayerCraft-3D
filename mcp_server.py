@@ -21,9 +21,11 @@ from typing import Any, Dict, Optional
 from PIL import Image
 
 from src.config import get_profile_config
+from src.exporters.ae_exporter import export_scene_to_after_effects
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
 from src.exporters.compositing import recomposite_scene
 from src.exporters.glb_exporter import export_scene_to_glb
+from src.exporters.ora_exporter import export_scene_to_ora
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html, load_scene_from_web3d_html
@@ -167,6 +169,27 @@ def render_3d_video_tool(
     return json.dumps({"status": "ok", "video_path": str(out), "preset": preset}, indent=2)
 
 
+def export_ora_tool(
+    scene_source: str,
+    output_ora_path: str = "outputs/mcp_scene.ora",
+    include_intrinsics: bool = True,
+) -> str:
+    """Export a decomposed scene to an OpenRaster .ORA file (Krita / GIMP)."""
+    scene = _load_scene_from_source(scene_source)
+    out = export_scene_to_ora(scene, output_ora_path, include_intrinsics=include_intrinsics)
+    return json.dumps({"status": "ok", "ora_path": str(out), "layers": len(scene.layers)}, indent=2)
+
+
+def export_after_effects_tool(
+    scene_source: str,
+    output_dir: str = "outputs/mcp_after_effects",
+) -> str:
+    """Export RGBA layers + 1-click Adobe After Effects .JSX 3D camera auto-importer script."""
+    scene = _load_scene_from_source(scene_source)
+    jsx = export_scene_to_after_effects(scene, output_dir)
+    return json.dumps({"status": "ok", "jsx_script": str(jsx), "layers": len(scene.layers)}, indent=2)
+
+
 def create_mcp_server() -> Any:
     """Build and register the FastMCP server if the `mcp` SDK is installed."""
     from mcp.server.fastmcp import FastMCP
@@ -175,7 +198,9 @@ def create_mcp_server() -> Any:
     mcp.tool()(decompose_image_tool)
     mcp.tool()(edit_scene_prompt_tool)
     mcp.tool()(export_psd_tool)
+    mcp.tool()(export_ora_tool)
     mcp.tool()(export_glb_3d_tool)
+    mcp.tool()(export_after_effects_tool)
     mcp.tool()(render_3d_video_tool)
     return mcp
 
