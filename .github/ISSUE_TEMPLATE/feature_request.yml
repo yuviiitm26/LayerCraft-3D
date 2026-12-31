@@ -1,0 +1,16 @@
+name: Feature Request
+description: Suggest a new exporter, vision model, ComfyUI node, or MCP tool
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature Summary
+      description: What would you like LayerCraft 3D to support?
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Real-World Use Case
+      description: How would this help your Blender / After Effects / Photoshop / ComfyUI / AI agent workflow?

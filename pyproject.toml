@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "layercraft-3d"
-version = "3.0.0"
-description = "Zero-shot layered image decomposition into editable .PSD, physics-based intrinsics, 6-DOF 3D camera renders, and interactive Three.js scenes."
+version = "4.0.0"
+description = "Open-source <4 GB VRAM compiler turning flat 2D images into editable .PSD layers, Blender/Unity 3D .GLB scenes, and 0-GPU prompt-to-video edits."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
@@ -16,14 +16,67 @@ keywords = [
     "sam2",
     "depth-pro",
     "inpainting",
-    "intrinsic-decomposition",
-    "threejs",
+    "gltf-glb",
+    "comfyui",
+    "mcp-server",
     "photoshop-psd",
+]
+dependencies = [
+    "numpy>=1.26.0,<3.0.0",
+    "opencv-python-headless>=4.10.0",
+    "Pillow>=10.4.0",
+    "scipy>=1.13.0",
+    "psd-tools>=1.10.0",
+    "imageio>=2.35.0",
+    "imageio-ffmpeg>=0.5.1",
+    "pandas>=2.2.0",
+    "requests>=2.32.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "torch>=2.2.0",
+    "torchvision>=0.17.0",
+    "transformers>=4.49.0",
+    "diffusers>=0.32.0",
+    "accelerate>=1.0.0",
+    "safetensors>=0.4.3",
+    "huggingface-hub>=0.27.0",
+    "einops>=0.8.0",
+    "timm>=1.0.0",
+    "sentencepiece>=0.2.0",
+    "protobuf>=4.25.0",
+]
+studio = [
+    "gradio>=5.12.0",
+]
+mcp = [
+    "mcp>=1.2.0",
+]
+bench = [
+    "matplotlib>=3.9.0",
+    "scikit-image>=0.24.0",
+    "lpips>=0.1.4",
+    "tqdm>=4.66.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.6.0",
+]
+all = [
+    "layercraft-3d[gpu,studio,mcp,bench]",
 ]
 
 [project.scripts]
 layercraft = "cli:main"
 layercraft-studio = "app:main"
+layercraft-mcp = "mcp_server:main"
+
+[tool.setuptools]
+py-modules = ["app", "cli", "mcp_server"]
+
+[tool.setuptools.packages.find]
+include = ["src*", "comfyui_nodes*", "benchmarks*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

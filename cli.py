@@ -11,6 +11,7 @@ from PIL import Image
 from src.config import HardwareProfile, get_profile_config
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
 from src.exporters.compositing import recomposite_scene
+from src.exporters.glb_exporter import export_scene_to_glb
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
@@ -35,6 +36,7 @@ def main() -> None:
         choices=["marigold_lighting", "marigold_appearance", "msr", "none"],
     )
     parser.add_argument("--export-psd", action="store_true", help="Export editable Photoshop .psd file.")
+    parser.add_argument("--export-glb", action="store_true", help="Export glTF 2.0 binary .glb 3D scene (Blender/Unity/Unreal).")
     parser.add_argument("--export-web3d", action="store_true", help="Export standalone interactive Three.js 3D HTML viewer.")
     parser.add_argument(
         "--camera",
@@ -81,6 +83,10 @@ def main() -> None:
     if args.export_psd:
         psd_path = export_scene_to_psd(scene, out_dir / "scene_layers.psd")
         print(f"Saved editable PSD -> {psd_path}")
+
+    if args.export_glb:
+        glb_path = export_scene_to_glb(scene, out_dir / "scene_3d.glb")
+        print(f"Saved 3D glTF binary -> {glb_path}")
 
     if args.export_web3d:
         html_path = export_scene_to_web3d_html(scene, out_dir / "scene_3d_viewer.html")

@@ -1,0 +1,23 @@
+name: Bug Report
+description: Report a bug in LayerCraft 3D decomposition, exporters, ComfyUI nodes, or MCP server
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug or unexpected output.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, GPU (T4 / L4 / A100 / CPU), and `transformers` / `torch` versions.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Command or Prompt Used
+      description: Exact CLI command, prompt, or notebook cell that triggered the issue.

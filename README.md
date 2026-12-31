@@ -87,7 +87,31 @@ Click the **Open in Colab** badge at the top to launch [`notebooks/LayerCraft_Co
 ```bash
 git clone https://github.com/yuviiitm26/LayerCraft-3D.git
 cd LayerCraft-3D
-pip install -r requirements.txt
+
+# Lightweight CPU editor, Exporters (.PSD / .GLB / 3D HTML) & MCP Server:
+pip install -e ".[studio,mcp]"
+
+# Or Full GPU Vision Decomposition Stack (SAM 2.1 + Depth Pro + Big-LaMa + Marigold IID):
+pip install -e ".[all]"
+```
+
+### Ecosystem Integrations (ComfyUI + MCP Agent Server)
+
+#### 1. ComfyUI Custom Nodes (`comfyui_nodes/`)
+Clone or symlink `LayerCraft-3D` into `ComfyUI/custom_nodes/LayerCraft-3D` to unlock 4 drop-in nodes:
+* `LayerCraftDecompose` · `LayerCraftPromptEdit` · `LayerCraftExportPSD` · `LayerCraftExportGLB`
+
+#### 2. Headless MCP Server for AI Agents (`mcp_server.py`)
+Let **Claude Desktop, Cursor, or Antigravity** decompose, edit, and export `.PSD` / `.GLB` / `.MP4` autonomously without needing a Photoshop license:
+```json
+{
+  "mcpServers": {
+    "layercraft-3d": {
+      "command": "python",
+      "args": ["/path/to/LayerCraft-3D/mcp_server.py"]
+    }
+  }
+}
 ```
 
 ### Launch the 4-Tab Interactive Studio
@@ -106,6 +130,7 @@ python cli.py path/to/image.jpg \
   --inpainter lama \
   --edit-prompt "remove cart, blur background like a DSLR, warm sunset on person, dolly zoom video" \
   --export-psd \
+  --export-glb \
   --export-web3d \
   --output-dir outputs/my_scene
 ```
@@ -162,7 +187,9 @@ LayerCraft-3D/
 │   ├── memory.py                 # VRAM profiler & CPU-RAM model lifecycle cache
 │   ├── pipeline.py               # Orchestrator + EXIF/resolution hygiene + PSNR/SSIM QA
 │   ├── stages/                   # Florence-2, Grounding DINO, SAM 2.1, Depth Pro, Big-LaMa/SDXL/FLUX, Marigold IID
-│   └── exporters/                # Multi-layer .PSD, Three.js HTML, 6-DOF 3D Camera, Live Relighting
+│   └── exporters/                # Multi-layer .PSD, glTF 2.0 .GLB, Three.js HTML, 6-DOF 3D Camera, Live Relighting
+├── comfyui_nodes/                # Drop-in ComfyUI custom nodes (Decompose, PromptEdit, ExportPSD, ExportGLB)
+├── mcp_server.py                 # Headless FastMCP agent server for Cursor, Claude & Antigravity
 ├── benchmarks/                   # Multi-domain evaluation (PSNR, SSIM, LPIPS, Seam Delta) & chart plotting
 ├── notebooks/                    # 1-click Colab Pro launcher notebook
 ├── docs/                         # Zero-GPU GitHub Pages interactive Three.js 3D demos

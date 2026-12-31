@@ -10,12 +10,16 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
+import numpy as np
 from PIL import Image
 
-from src.types import SceneDecomposition
+from src.stages.depth import colorize_depth_map
+from src.stages.intrinsics import multi_scale_retinex
+from src.types import DecomposedLayer, SceneDecomposition
 
 
 def _image_to_data_uri(image: Image.Image, max_width: int = 1280, fmt: str = "PNG") -> str:
@@ -366,3 +370,104 @@ def export_scene_to_web3d_html(
 
     out_path.write_text(html, encoding="utf-8")
     return out_path
+
+
+def load_scene_from_web3d_html(
+    html_path: str | Path,
+    original_image_path: Optional[str | Path] = None,
+) -> SceneDecomposition:
+    """Reconstruct a ready-to-edit SceneDecomposition from an exported Three.js .html file.
+
+    Enables instant 0-GPU local prompt editing, relighting, and 3D video rendering on any laptop.
+    """
+    html_text = Path(html_path).read_text(encoding="utf-8")
+    m = re.search(
+        r'<script id="scene-data" type="application/json">(.*?)</script>',
+        html_text,
+        re.DOTALL,
+    )
+    if not m:
+        raise ValueError(f"No embedded LayerCraft scene-data found in {html_path}")
+    data = json.loads(m.group(1))
+
+    def _decode_uri(uri: str) -> Image.Image:
+        b64 = uri.split(",", 1)[1]
+        return Image.open(io.BytesIO(base64.b64decode(b64)))
+
+    clean_bg = _decode_uri(data["layers"][0]["uri"]).convert("RGB")
+    w, h = clean_bg.size
+
+    if original_image_path and Path(original_image_path).exists():
+        orig_img = (
+            Image.open(original_image_path)
+            .convert("RGB")
+            .resize((w, h), Image.Resampling.LANCZOS)
+        )
+    else:
+        # Re-composite clean background + embedded layers as original reference
+        comp = clean_bg.convert("RGBA")
+        for entry in data["layers"][1:]:
+            layer_im = _decode_uri(entry["uri"]).convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+            comp = Image.alpha_composite(comp, layer_im)
+        orig_img = comp.convert("RGB")
+
+    iid = multi_scale_retinex(orig_img)
+    albedo_np = np.array(iid.albedo)
+    shading_np = np.array(iid.shading)
+    resid_np = np.array(iid.residual)
+
+    if data.get("depthUri"):
+        depth_im = _decode_uri(data["depthUri"]).convert("L").resize((w, h), Image.Resampling.BILINEAR)
+        depth_norm = np.array(depth_im, dtype=np.float32) / 255.0
+    else:
+        yy = np.linspace(0.05, 0.45, h, dtype=np.float32)[:, None]
+        depth_norm = np.repeat(yy, w, axis=1)
+
+    layers: List[DecomposedLayer] = []
+    for idx, entry in enumerate(data["layers"][1:]):
+        rgba = _decode_uri(entry["uri"]).convert("RGBA").resize((w, h), Image.Resampling.LANCZOS)
+        arr = np.array(rgba)
+        alpha = arr[..., 3].astype(np.float32) / 255.0
+        bmask = alpha > 0.2
+        z_val = float(entry.get("zNorm", 0.5))
+        if not data.get("depthUri"):
+            depth_norm = np.where(bmask, np.maximum(depth_norm, z_val), depth_norm)
+
+        def _masked(rgb_arr: np.ndarray) -> Image.Image:
+            out = np.zeros((h, w, 4), dtype=np.uint8)
+            out[..., :3] = rgb_arr
+            out[..., 3] = arr[..., 3]
+            return Image.fromarray(out, mode="RGBA")
+
+        raw_id = str(entry["id"])
+        lbl = raw_id.rsplit("_", 1)[0].replace("_", " ")
+        layers.append(
+            DecomposedLayer(
+                z_index=idx,
+                label=lbl,
+                layer_id=raw_id,
+                confidence=0.95,
+                box_xyxy=(0.0, 0.0, float(w), float(h)),
+                binary_mask=bmask,
+                alpha_mask=alpha,
+                rgba_image=rgba,
+                depth_score=z_val,
+                metric_depth_m=entry.get("metricDepthM"),
+                albedo=_masked(albedo_np),
+                shading=_masked(shading_np),
+                residual=_masked(resid_np),
+            )
+        )
+
+    return SceneDecomposition(
+        original_image=orig_img,
+        clean_background=clean_bg,
+        layers=layers,
+        depth_map_normalized=depth_norm,
+        depth_map_visual=colorize_depth_map(depth_norm),
+        prompt_used=str(data.get("prompt", "")),
+        focal_length_px=float(data.get("focalLengthPx") or (0.85 * max(w, h))),
+        bg_albedo=iid.albedo,
+        bg_shading=iid.shading,
+        bg_residual=iid.residual,
+    )

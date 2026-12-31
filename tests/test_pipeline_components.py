@@ -22,6 +22,10 @@ from src.exporters.compositing import (
     compute_reconstruction_metrics,
     recomposite_scene,
 )
+from comfyui_nodes import NODE_CLASS_MAPPINGS, NODE_DISPLAY_NAME_MAPPINGS
+from comfyui_nodes.nodes import LayerCraftExportGLB, LayerCraftPromptEdit
+from mcp_server import edit_scene_prompt_tool, export_glb_3d_tool
+from src.exporters.glb_exporter import export_scene_to_glb
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import generate_prompt_video_frames, render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
@@ -320,6 +324,53 @@ class TestLayerCraftCore(unittest.TestCase):
             self.assertIn("red_box_0", content)
             self.assertIn("blue_box_0", content)
             self.assertIn("data:image/png;base64,", content)
+
+    def test_glb_3d_exporter_valid_binary(self):
+        import struct
+
+        scene = _make_synthetic_scene()
+        with tempfile.TemporaryDirectory() as tmp:
+            glb_path = export_scene_to_glb(
+                scene, Path(tmp) / "scene.glb", grid_cols=16, grid_rows=12, max_texture_width=160
+            )
+            self.assertTrue(glb_path.exists())
+            raw = glb_path.read_bytes()
+            magic, version, total_len = struct.unpack("<III", raw[:12])
+            self.assertEqual(magic, 0x46546C67)  # 'glTF'
+            self.assertEqual(version, 2)
+            self.assertEqual(total_len, len(raw))
+
+            json_len, json_type = struct.unpack("<II", raw[12:20])
+            self.assertEqual(json_type, 0x4E4F534A)  # 'JSON'
+            gltf_doc = json.loads(raw[20 : 20 + json_len].decode("utf-8"))
+            self.assertEqual(gltf_doc["asset"]["version"], "2.0")
+            self.assertEqual(len(gltf_doc["meshes"]), 3)  # Background + 2 foreground layers
+            self.assertEqual(len(gltf_doc["cameras"]), 1)
+
+    def test_comfyui_nodes_and_mcp_tools(self):
+        scene = _make_synthetic_scene()
+        self.assertIn("LayerCraftDecompose", NODE_CLASS_MAPPINGS)
+        self.assertIn("LayerCraftExportGLB", NODE_DISPLAY_NAME_MAPPINGS)
+
+        edited_tensor, summary = LayerCraftPromptEdit().edit(scene, "remove red box, blur background 4px")
+        self.assertIn("Removed/hid", summary)
+        self.assertEqual(tuple(np.asarray(edited_tensor).shape), (1, 240, 320, 3))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (glb_out,) = LayerCraftExportGLB().export_glb(scene, str(Path(tmp) / "comfy.glb"), 0.35)
+            self.assertTrue(Path(glb_out).exists())
+
+            # Test MCP server tools end-to-end on exported HTML scene
+            html_src = export_scene_to_web3d_html(scene, Path(tmp) / "mcp_src.html")
+            edit_res = json.loads(
+                edit_scene_prompt_tool(str(html_src), "warm sunset on blue box", str(Path(tmp) / "mcp_edit.png"))
+            )
+            self.assertEqual(edit_res["status"], "ok")
+            self.assertTrue(Path(edit_res["output_image"]).exists())
+
+            glb_res = json.loads(export_glb_3d_tool(str(html_src), str(Path(tmp) / "mcp_out.glb")))
+            self.assertEqual(glb_res["status"], "ok")
+            self.assertTrue(Path(glb_res["glb_path"]).exists())
 
     def test_prompt_to_edit_and_video_director(self):
         scene = _make_synthetic_scene()

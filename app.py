@@ -16,9 +16,10 @@ from PIL import Image
 from src.config import HardwareProfile, get_profile_config
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
 from src.exporters.compositing import LayerEditState, recomposite_scene
+from src.exporters.glb_exporter import export_scene_to_glb
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import render_prompt_directed_video
-from src.exporters.web3d_exporter import export_scene_to_web3d_html
+from src.exporters.web3d_exporter import export_scene_to_web3d_html, load_scene_from_web3d_html
 from src.memory import ModelCache
 from src.pipeline import LayerCraftPipeline
 from src.prompt_editor import TinySLMPromptEditor
@@ -69,7 +70,10 @@ def _build_gallery(scene: SceneDecomposition) -> List[Tuple[Image.Image, str]]:
     return items
 
 
-def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
+def build_studio_app(
+    default_profile: str = "auto",
+    preload_scene: Optional[SceneDecomposition] = None,
+) -> gr.Blocks:
     """Construct the 4-tab LayerCraft 3D Gradio interface."""
     blocks_kwargs: Dict[str, Any] = {"title": "LayerCraft 3D Studio"}
     if "theme" in inspect.signature(gr.Blocks.__init__).parameters:
@@ -78,9 +82,24 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
         if gradio_major < 6:
             blocks_kwargs["theme"] = gr.themes.Soft()
 
+    init_layer_ids = (
+        [l.layer_id for l in sorted(preload_scene.layers, key=lambda x: x.z_index)]
+        if preload_scene is not None
+        else []
+    )
+    init_edits = {lid: LayerEditState() for lid in init_layer_ids}
+    init_gallery = _build_gallery(preload_scene) if preload_scene is not None else None
+    init_preview = recomposite_scene(preload_scene, init_edits) if preload_scene is not None else None
+    init_status = (
+        f"**Preloaded Demo Ready (Zero-GPU Local Mode)!** {len(init_layer_ids)} layers loaded — "
+        f"jump straight to **Tab 2** to edit by prompt or sliders!"
+        if preload_scene is not None
+        else "Upload an image and click **Decompose Scene**, or click **Load Built-in Campus Demo (0 GPU)**."
+    )
+
     with gr.Blocks(**blocks_kwargs) as demo:
-        scene_state = gr.State(value=None)
-        edits_state = gr.State(value={})
+        scene_state = gr.State(value=preload_scene)
+        edits_state = gr.State(value=init_edits)
 
         gr.Markdown(
             """
@@ -126,10 +145,12 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                                 label="Intrinsic Decomposition",
                             )
                         run_btn = gr.Button("Decompose Scene", variant="primary", size="lg")
-                        status_md = gr.Markdown("Upload an image and click **Decompose Scene**.")
+                        load_demo_btn = gr.Button("Load Pre-Decomposed Campus Demo (0 GPU)", variant="secondary")
+                        status_md = gr.Markdown(init_status)
 
                     with gr.Column(scale=2):
                         gallery_out = gr.Gallery(
+                            value=init_gallery,
                             label="Decomposed Layers & Intrinsic Maps",
                             columns=3,
                             object_fit="contain",
@@ -166,7 +187,11 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                 prompt_video_out = gr.Video(label="Prompt-Directed 3D Video", visible=False)
                 with gr.Row():
                     with gr.Column(scale=1):
-                        layer_selector = gr.Dropdown(label="Select Foreground Layer", choices=[])
+                        layer_selector = gr.Dropdown(
+                            label="Select Foreground Layer",
+                            choices=init_layer_ids,
+                            value=init_layer_ids[0] if init_layer_ids else None,
+                        )
                         visible_cb = gr.Checkbox(value=True, label="Layer Visible (uncheck to remove object)")
                         dx_slider = gr.Slider(-300, 300, value=0, step=2, label="Shift X (px)")
                         dy_slider = gr.Slider(-300, 300, value=0, step=2, label="Shift Y (px)")
@@ -182,7 +207,7 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                         reset_edits_btn = gr.Button("Reset All Layer Edits")
 
                     with gr.Column(scale=2):
-                        live_preview = gr.Image(type="pil", label="Live Re-Composited Scene")
+                        live_preview = gr.Image(value=init_preview, type="pil", label="Live Re-Composited Scene")
 
             # ------------------------------------------------------------------
             # TAB 3: 3D CINEMATIC CAMERA EXPORTER
@@ -213,12 +238,13 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                         cam_file_out = gr.File(label="Download Animation")
 
             # ------------------------------------------------------------------
-            # TAB 4: ONE-CLICK PSD, INTERACTIVE 3D HTML & BUNDLE EXPORT
+            # TAB 4: ONE-CLICK PSD, BLENDER .GLB, INTERACTIVE 3D HTML & BUNDLE
             # ------------------------------------------------------------------
-            with gr.Tab("4. Export .PSD, 3D Web & Bundle"):
+            with gr.Tab("4. Export .PSD, .GLB & 3D Web"):
                 gr.Markdown(
-                    "Export a real multi-layer **Photoshop `.psd`** (opens cleanly in Photoshop, Photopea.com, and GIMP), "
-                    "a standalone **Three.js 3D HTML viewer** (host free on GitHub Pages!), or a full `.zip` asset bundle."
+                    "Export a real multi-layer **Photoshop `.psd`** (Photoshop / Photopea / GIMP), "
+                    "a **glTF 2.0 `.glb` 3D scene** (Blender / Unity / Unreal), "
+                    "a standalone **Three.js 3D HTML viewer**, or a full `.zip` asset bundle."
                 )
                 include_intrinsics_cb = gr.Checkbox(
                     value=True,
@@ -226,9 +252,11 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                 )
                 with gr.Row():
                     export_psd_btn = gr.Button("Generate Editable .PSD", variant="primary")
+                    export_glb_btn = gr.Button("Generate 3D .GLB (Blender/Unity)", variant="secondary")
                     export_web3d_btn = gr.Button("Generate Interactive 3D HTML", variant="secondary")
                     export_zip_btn = gr.Button("Generate Full Asset .ZIP")
                 psd_file_out = gr.File(label="Editable Multi-Layer .PSD")
+                glb_file_out = gr.File(label="3D Scene .GLB (Blender / Unity / Unreal / Windows 3D Viewer)")
                 web3d_file_out = gr.File(label="Standalone Three.js Interactive 3D Viewer (.HTML)")
                 zip_file_out = gr.File(label="Full PNG + JSON Bundle (.ZIP)")
 
@@ -275,6 +303,40 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
         run_btn.click(
             fn=on_decompose,
             inputs=[img_input, prompt_input, profile_dd, inpainter_dd, depth_dd, intrinsics_dd],
+            outputs=[
+                scene_state,
+                edits_state,
+                gallery_out,
+                metrics_df,
+                status_md,
+                layer_selector,
+                live_preview,
+            ],
+        )
+
+        def on_load_demo():
+            demo_html = Path("docs/campus.html")
+            if not demo_html.exists():
+                raise gr.Error("docs/campus.html not found in repository.")
+            orig_ref = Path("assets/campus_photo.jpg")
+            scene = load_scene_from_web3d_html(
+                demo_html, original_image_path=orig_ref if orig_ref.exists() else None
+            )
+            lids = [l.layer_id for l in sorted(scene.layers, key=lambda x: x.z_index)]
+            edits = {lid: LayerEditState() for lid in lids}
+            return (
+                scene,
+                edits,
+                _build_gallery(scene),
+                pd.DataFrame([{"pipeline_stage": "Preloaded Campus Demo (0 GPU)", "latency_sec": 0.2, "residual_vram_mb": 0.0, "peak_vram_mb": 0.0}]),
+                f"**Loaded Campus Demo ({len(lids)} layers) in 0.2s (0 MB GPU)!** Switch to **Tab 2** to edit by prompt or sliders.",
+                gr.Dropdown(choices=lids, value=lids[0] if lids else None),
+                recomposite_scene(scene, edits),
+            )
+
+        load_demo_btn.click(
+            fn=on_load_demo,
+            inputs=[],
             outputs=[
                 scene_state,
                 edits_state,
@@ -519,6 +581,15 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
             outputs=[psd_file_out],
         )
 
+        def on_export_glb(scene):
+            if scene is None:
+                raise gr.Error("Decompose an image in Tab 1 first.")
+            tmp_dir = Path(tempfile.mkdtemp(prefix="layercraft_glb_"))
+            glb_path = export_scene_to_glb(scene, tmp_dir / "layercraft_scene.glb")
+            return str(glb_path)
+
+        export_glb_btn.click(fn=on_export_glb, inputs=[scene_state], outputs=[glb_file_out])
+
         def on_export_web3d(scene):
             if scene is None:
                 raise gr.Error("Decompose an image in Tab 1 first.")
@@ -549,11 +620,17 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch LayerCraft 3D Gradio Studio.")
     parser.add_argument("--profile", default="auto", choices=[p.value for p in HardwareProfile])
+    parser.add_argument("--preload-html", type=str, default="", help="Preload a decomposed Three.js .html scene for instant 0-GPU editing.")
     parser.add_argument("--share", action="store_true", help="Create a public Gradio link.")
     parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
 
-    demo = build_studio_app(default_profile=args.profile)
+    preloaded = None
+    if args.preload_html:
+        orig_ref = Path("assets/campus_photo.jpg") if "campus" in args.preload_html else None
+        preloaded = load_scene_from_web3d_html(args.preload_html, original_image_path=orig_ref)
+
+    demo = build_studio_app(default_profile=args.profile, preload_scene=preloaded)
     launch_kwargs: Dict[str, Any] = {"share": args.share, "server_port": args.port}
     if "theme" in inspect.signature(demo.launch).parameters:
         launch_kwargs["theme"] = gr.themes.Soft()

@@ -7,6 +7,7 @@ from src.exporters.compositing import (
     recomposite_scene,
     relight_layer_rgba,
 )
+from src.exporters.glb_exporter import export_scene_to_glb
 from src.exporters.psd_exporter import export_scene_to_psd
 from src.exporters.video_director import (
     generate_prompt_video_frames,
@@ -19,6 +20,7 @@ __all__ = [
     "relight_layer_rgba",
     "recomposite_scene",
     "compute_reconstruction_metrics",
+    "export_scene_to_glb",
     "export_scene_to_psd",
     "export_scene_to_web3d_html",
     "CameraPreset",
