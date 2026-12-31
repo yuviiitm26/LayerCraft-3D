@@ -48,6 +48,9 @@ def export_scene_to_web3d_html(
     aspect = float(width) / float(max(1, height))
 
     bg_uri = _image_to_data_uri(scene.clean_background, max_width=max_width, fmt="JPEG")
+    depth_u8 = (scene.depth_map_normalized * 255.0).clip(0, 255).astype("uint8")
+    depth_pil = Image.fromarray(depth_u8, mode="L").convert("RGB")
+    depth_uri = _image_to_data_uri(depth_pil, max_width=384, fmt="JPEG")
     sorted_layers = sorted(scene.layers, key=lambda l: l.z_index)
 
     layer_payload: List[Dict[str, Any]] = [
@@ -86,6 +89,7 @@ def export_scene_to_web3d_html(
             "aspect": round(aspect, 5),
             "prompt": scene.prompt_used,
             "focalLengthPx": round(float(scene.focal_length_px or 0.0), 1),
+            "depthUri": depth_uri,
             "layers": layer_payload,
         }
     )
@@ -160,6 +164,10 @@ def export_scene_to_web3d_html(
       <input id="depthSlider" type="range" min="0" max="4" step="0.05" value="1.0" />
     </div>
     <div class="control">
+      <label><span>3D Mesh Relief</span><span id="reliefVal">0.35</span></label>
+      <input id="reliefSlider" type="range" min="0" max="1.2" step="0.05" value="0.35" />
+    </div>
+    <div class="control">
       <label><span>Mouse Parallax</span><span id="tiltVal">1.0x</span></label>
       <input id="tiltSlider" type="range" min="0" max="2.5" step="0.05" value="1.0" />
     </div>
@@ -193,12 +201,15 @@ def export_scene_to_web3d_html(
 
     const group = new THREE.Group();
     scene.add(group);
+    scene.add(new THREE.AmbientLight(0xffffff, 3.1));
 
     // Base plane height at z=0 so image fills ~82% of viewport height
     const baseHeight = 2.0 * Math.tan(THREE.MathUtils.degToRad(fovDeg / 2)) * baseCamZ * 0.82;
     const baseWidth = baseHeight * data.aspect;
 
     const loader = new THREE.TextureLoader();
+    const depthTex = loader.load(data.depthUri);
+    depthTex.minFilter = THREE.LinearFilter;
     const meshes = [];
     const layerListEl = document.getElementById('layerList');
 
@@ -206,13 +217,19 @@ def export_scene_to_web3d_html(
       const tex = loader.load(layer.uri);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.minFilter = THREE.LinearFilter;
-      const mat = new THREE.MeshBasicMaterial({{
+      // Subdivided 3D mesh with depth-map displacement for true sculpted 3D relief
+      const mat = new THREE.MeshStandardMaterial({{
         map: tex,
+        displacementMap: depthTex,
+        displacementScale: layer.isBackground ? 0.35 : 0.16,
+        displacementBias: layer.isBackground ? -0.10 : -0.04,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: !layer.isBackground,
         alphaTest: layer.isBackground ? 0.0 : 0.02,
         side: THREE.DoubleSide,
       }});
-      const geo = new THREE.PlaneGeometry(baseWidth, baseHeight);
+      const geo = new THREE.PlaneGeometry(baseWidth, baseHeight, 128, 96);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = idx;
       mesh.userData = {{ zNorm: layer.zNorm, isBackground: layer.isBackground }};
@@ -255,6 +272,7 @@ def export_scene_to_web3d_html(
     updateLayerDepths();
 
     const depthSlider = document.getElementById('depthSlider');
+    const reliefSlider = document.getElementById('reliefSlider');
     const tiltSlider = document.getElementById('tiltSlider');
     const orbitBtn = document.getElementById('orbitBtn');
     const explodeBtn = document.getElementById('explodeBtn');
@@ -266,6 +284,13 @@ def export_scene_to_web3d_html(
       depthScale = parseFloat(e.target.value);
       document.getElementById('depthVal').textContent = depthScale.toFixed(2) + 'x';
       updateLayerDepths();
+    }});
+    reliefSlider.addEventListener('input', (e) => {{
+      const val = parseFloat(e.target.value);
+      document.getElementById('reliefVal').textContent = val.toFixed(2);
+      meshes.forEach((m) => {{
+        m.material.displacementScale = m.userData.isBackground ? val : val * 0.45;
+      }});
     }});
     tiltSlider.addEventListener('input', (e) => {{
       tiltScale = parseFloat(e.target.value);

@@ -56,10 +56,12 @@ flowchart LR
 * **Metric Depth & Focal Length:** `apple/DepthPro-hf` estimates true metric depth (meters) and camera focal length, enabling **pinhole-camera 3D perspective warping** instead of flat horizontal sliding.
 * **Native-Resolution LDI Inpainting:** Peels layers front-to-back while strictly compositing only the dilated, feathered mask back onto the original `(W, H)` canvas—eliminating aspect-ratio distortion and repeated VAE blur. Includes a dependency-free **Big-LaMa** TorchScript runner, **SDXL Inpainting**, and **FLUX.1-Fill-dev**.
 * **Physics-Based Intrinsic Decomposition:** Replaces luminance heuristics with **`prs-eth/marigold-iid-lighting-v1-1`** (Albedo, Diffuse Shading, Non-Diffuse Residual) + a true **Multi-Scale Retinex** CPU fallback, enabling real-time per-layer relighting (`<50 ms`).
+* **Prompt-to-Edit & Prompt-to-Video Director (Zero/Low-VRAM):** Edit any decomposed scene via natural language (e.g., *"remove cart, blur background like a DSLR, warm sunset on person, and shoot a 4s dolly zoom video"*) using a **0 MB VRAM deterministic NLU parser** or an optional **tiny local SLM (`Qwen/Qwen2.5-0.5B-Instruct`, ~1 GB VRAM)**—no heavy 70B LLM or paid API needed.
+* **Depth-Guided Negative Points:** Automatically samples negative background points inside open bounding boxes (e.g., bicycle wheels) using Apple Depth Pro's metric map before SAM 2.1 segmentation.
 * **Real Production Exports:**
   * **Editable `.psd` (`psd-tools`):** Opens directly in Adobe Photoshop, [Photopea](https://www.photopea.com), or GIMP with Z-ordered transparent layers + hidden `MULTIPLY` shading and `LINEAR_DODGE` specular layers.
-  * **Standalone Three.js 3D HTML Viewer (`scene_3d.html`):** Single zero-GPU file you can host free on GitHub Pages—supports mouse/touch 3D parallax, an interactive **Exploded 3D Layers** slider, auto-orbit, and live layer visibility toggles.
-  * **6-DOF 3D Camera Engine:** Exports 60fps MP4 or looping GIF for **3D Orbit**, **Hitchcock Dolly Zoom**, **Parallax Pan**, and **Rack Focus Bokeh**.
+  * **True 3D Depth-Displaced Three.js Viewer (`scene_3d.html`):** Single zero-GPU file hostable free on GitHub Pages—combines subdivided `128×96` **depth-displaced 3D mesh relief** with mouse/touch 3D parallax, **Exploded 3D Layers**, auto-orbit, and live layer toggles.
+  * **Keyframed 6-DOF 3D Video Engine:** Smoothly animates prompt-driven edits (object fade-out removal, sunset relighting, DSLR bokeh) combined with **3D Orbit**, **Hitchcock Dolly Zoom**, **Parallax Pan**, and **Rack Focus** into `.mp4`/`.gif`.
 
 ---
 
@@ -102,10 +104,9 @@ python app.py --profile auto --share
 python cli.py path/to/image.jpg \
   --profile auto \
   --inpainter lama \
+  --edit-prompt "remove cart, blur background like a DSLR, warm sunset on person, dolly zoom video" \
   --export-psd \
   --export-web3d \
-  --camera orbit \
-  --camera-format mp4 \
   --output-dir outputs/my_scene
 ```
 

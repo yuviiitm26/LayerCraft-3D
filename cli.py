@@ -10,9 +10,12 @@ from PIL import Image
 
 from src.config import HardwareProfile, get_profile_config
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
+from src.exporters.compositing import recomposite_scene
 from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.video_director import render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
 from src.pipeline import LayerCraftPipeline
+from src.prompt_editor import TinySLMPromptEditor
 
 
 def main() -> None:
@@ -41,6 +44,17 @@ def main() -> None:
         help="Render a 3D camera animation preset.",
     )
     parser.add_argument("--camera-format", type=str, default="mp4", choices=["mp4", "gif"])
+    parser.add_argument(
+        "--edit-prompt",
+        type=str,
+        default="",
+        help="Natural-language edit/video instruction (e.g. 'remove cart, blur background, dolly zoom video').",
+    )
+    parser.add_argument(
+        "--use-tiny-slm",
+        action="store_true",
+        help="Use optional Qwen2.5-0.5B-Instruct (~1 GB VRAM) for free-form edit prompt parsing.",
+    )
     args = parser.parse_args()
 
     overrides = {}
@@ -79,6 +93,25 @@ def main() -> None:
             preset=args.camera,
         )
         print(f"Saved 3D camera animation -> {anim_path}")
+
+    if args.edit_prompt.strip():
+        editor = TinySLMPromptEditor(cache=pipe.cache, device=pipe.device)
+        plan = editor.plan_edits(args.edit_prompt, scene, use_tiny_slm=args.use_tiny_slm)
+        edited_img = recomposite_scene(
+            scene,
+            plan.layer_edits,
+            bg_blur=float(plan.bg_blur or 0.0),
+            bg_exposure=float(plan.bg_exposure if plan.bg_exposure is not None else 1.0),
+        )
+        edited_path = out_dir / "prompt_edited.png"
+        edited_img.save(edited_path)
+        print(f"Applied prompt edits ({plan.engine_used}): {plan.actions_summary}")
+        print(f"Saved edited image -> {edited_path}")
+        if plan.animate_edits or plan.camera_preset is not None:
+            vid_path = render_prompt_directed_video(
+                scene, plan, out_dir / f"prompt_video.{args.camera_format}"
+            )
+            print(f"Saved prompt-directed 3D video -> {vid_path}")
 
 
 if __name__ == "__main__":

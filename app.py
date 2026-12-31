@@ -17,8 +17,11 @@ from src.config import HardwareProfile, get_profile_config
 from src.exporters.camera_3d import CameraPreset, render_camera_animation
 from src.exporters.compositing import LayerEditState, recomposite_scene
 from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.video_director import render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
+from src.memory import ModelCache
 from src.pipeline import LayerCraftPipeline
+from src.prompt_editor import TinySLMPromptEditor
 from src.types import SceneDecomposition
 
 _PIPELINE_CACHE: Dict[str, LayerCraftPipeline] = {}
@@ -138,12 +141,29 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                         )
 
             # ------------------------------------------------------------------
-            # TAB 2: INTERACTIVE LAYER EDITOR & PHYSICS RELIGHTING
+            # TAB 2: PROMPT-TO-EDIT + INTERACTIVE LAYER EDITOR & RELIGHTING
             # ------------------------------------------------------------------
-            with gr.Tab("2. Live Layer Editor & Relighting"):
+            with gr.Tab("2. Prompt Editor, Relighting & Video"):
                 gr.Markdown(
-                    "Move, scale, hide (instant object removal), blur, or physically relight any layer in real time (**<50 ms**)."
+                    "Edit any layer by **natural-language prompt** (0 MB VRAM instant NLU or optional 0.5B tiny SLM) "
+                    "or sliders in **<50 ms**, then turn your edit into an animated **3D video**."
                 )
+                with gr.Row():
+                    edit_prompt_tb = gr.Textbox(
+                        label="Prompt-to-Edit / Prompt-to-Video Command",
+                        placeholder="e.g. remove cart, blur background like a DSLR, warm sunset on person, dolly zoom video",
+                        scale=3,
+                    )
+                    use_slm_cb = gr.Checkbox(
+                        value=False,
+                        label="Use Tiny SLM (Qwen2.5-0.5B, ~1 GB VRAM)",
+                        scale=1,
+                    )
+                with gr.Row():
+                    apply_prompt_btn = gr.Button("Apply Prompt Edit (<50 ms)", variant="primary")
+                    direct_video_btn = gr.Button("Direct Prompt-to-Video (.MP4)", variant="secondary")
+                prompt_log_md = gr.Markdown("")
+                prompt_video_out = gr.Video(label="Prompt-Directed 3D Video", visible=False)
                 with gr.Row():
                     with gr.Column(scale=1):
                         layer_selector = gr.Dropdown(label="Select Foreground Layer", choices=[])
@@ -391,6 +411,64 @@ def build_studio_app(default_profile: str = "auto") -> gr.Blocks:
                 bg_blur_slider,
                 bg_exp_slider,
             ],
+        )
+
+        def _get_prompt_editor(use_slm: bool) -> TinySLMPromptEditor:
+            if not use_slm:
+                return TinySLMPromptEditor(cache=None, device="cpu")
+            import torch
+
+            dev = "cuda" if torch.cuda.is_available() else "cpu"
+            return TinySLMPromptEditor(cache=ModelCache(device=dev, keep_in_cpu_ram=True), device=dev)
+
+        def on_apply_prompt(scene, edits, prompt_text, use_slm, bg_blur, bg_exp):
+            if scene is None:
+                raise gr.Error("Decompose an image in Tab 1 first.")
+            editor = _get_prompt_editor(bool(use_slm))
+            plan = editor.plan_edits(
+                prompt_text or "",
+                scene,
+                current_edits=edits,
+                current_bg_blur=float(bg_blur),
+                current_bg_exposure=float(bg_exp),
+                use_tiny_slm=bool(use_slm),
+            )
+            new_bg_blur = float(plan.bg_blur if plan.bg_blur is not None else bg_blur)
+            new_bg_exp = float(plan.bg_exposure if plan.bg_exposure is not None else bg_exp)
+            preview = recomposite_scene(
+                scene, plan.layer_edits, bg_blur=new_bg_blur, bg_exposure=new_bg_exp
+            )
+            summary = f"**Engine:** `{plan.engine_used}` — " + " · ".join(plan.actions_summary)
+            return plan.layer_edits, preview, new_bg_blur, new_bg_exp, summary
+
+        apply_prompt_btn.click(
+            fn=on_apply_prompt,
+            inputs=[scene_state, edits_state, edit_prompt_tb, use_slm_cb, bg_blur_slider, bg_exp_slider],
+            outputs=[edits_state, live_preview, bg_blur_slider, bg_exp_slider, prompt_log_md],
+        )
+
+        def on_direct_prompt_video(scene, edits, prompt_text, use_slm, bg_blur, bg_exp):
+            if scene is None:
+                raise gr.Error("Decompose an image in Tab 1 first.")
+            editor = _get_prompt_editor(bool(use_slm))
+            plan = editor.plan_edits(
+                prompt_text or "orbit 3d video",
+                scene,
+                current_edits=edits,
+                current_bg_blur=float(bg_blur),
+                current_bg_exposure=float(bg_exp),
+                use_tiny_slm=bool(use_slm),
+            )
+            plan.animate_edits = True
+            tmp_dir = Path(tempfile.mkdtemp(prefix="layercraft_pvid_"))
+            out_mp4 = render_prompt_directed_video(scene, plan, tmp_dir / "prompt_directed.mp4", fps=24)
+            summary = f"**Rendered 3D Video (`{plan.engine_used}`):** " + " · ".join(plan.actions_summary)
+            return gr.Video(value=str(out_mp4), visible=True), summary
+
+        direct_video_btn.click(
+            fn=on_direct_prompt_video,
+            inputs=[scene_state, edits_state, edit_prompt_tb, use_slm_cb, bg_blur_slider, bg_exp_slider],
+            outputs=[prompt_video_out, prompt_log_md],
         )
 
         def on_render_camera(scene, preset, fmt, num_frames, fps, amp):

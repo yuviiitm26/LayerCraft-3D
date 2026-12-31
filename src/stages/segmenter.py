@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -114,6 +114,51 @@ def apply_mask_hierarchy(
     return cleaned_masks, kept_indices
 
 
+def sample_depth_negative_points(
+    normalized_depth: np.ndarray,
+    box_xyxy: Tuple[float, float, float, float],
+    depth_gap: float = 0.28,
+    max_points: int = 3,
+) -> List[List[float]]:
+    """Auto-sample negative background points inside a box using the Depth Pro map.
+
+    Helps SAM 2.1 punch clean holes through open/thin structures (like bicycle wheels
+    and frames) where distant background pixels peek through the foreground object.
+    """
+    h, w = normalized_depth.shape[:2]
+    x1 = max(0, min(w - 1, int(box_xyxy[0])))
+    y1 = max(0, min(h - 1, int(box_xyxy[1])))
+    x2 = max(x1 + 1, min(w, int(box_xyxy[2])))
+    y2 = max(y1 + 1, min(h, int(box_xyxy[3])))
+
+    patch = normalized_depth[y1:y2, x1:x2]
+    if patch.size < 100:
+        return []
+
+    # Foreground sits at higher normalized depth (closer); trapped background sits lower
+    fg_ref = float(np.percentile(patch, 75.0))
+    bg_mask = patch < (fg_ref - depth_gap)
+    # Require a meaningful trapped background region (3%..45% of box)
+    bg_ratio = float(bg_mask.mean())
+    if not (0.03 <= bg_ratio <= 0.45):
+        return []
+
+    ys, xs = np.where(bg_mask)
+    # Pick well-spaced points sorted by farthest depth first
+    order = np.argsort(patch[ys, xs])
+    chosen: List[List[float]] = []
+    min_dist_sq = float(max(12, min(x2 - x1, y2 - y1) // 5)) ** 2
+
+    for idx in order:
+        px = float(x1 + xs[idx])
+        py = float(y1 + ys[idx])
+        if all((px - cx) ** 2 + (py - cy) ** 2 >= min_dist_sq for cx, cy in chosen):
+            chosen.append([px, py])
+            if len(chosen) >= max_points:
+                break
+    return chosen
+
+
 class LayerSegmenter:
     """Extracts per-object binary masks using SAM 2.1 Large (with SAM 1 fallback)."""
 
@@ -151,7 +196,10 @@ class LayerSegmenter:
         return model, processor
 
     def segment_boxes(
-        self, image: Image.Image, detections: List[DetectedObject]
+        self,
+        image: Image.Image,
+        detections: List[DetectedObject],
+        normalized_depth: Optional[np.ndarray] = None,
     ) -> List[Tuple[DetectedObject, np.ndarray]]:
         """Generate one boolean (H, W) mask per detected bounding box."""
         if not detections:
@@ -168,12 +216,32 @@ class LayerSegmenter:
                 # `box` is already 1 level ([x1, y1, x2, y2]), so `[[box]]` is 3 levels:
                 # [image_level, box_level, box_coordinates]
                 box = [float(v) for v in det.box_xyxy]
+                neg_pts: List[List[float]] = []
+                if normalized_depth is not None and self.config.use_depth_negative_points:
+                    neg_pts = sample_depth_negative_points(normalized_depth, det.box_xyxy)
+
                 if self._active_backend == "sam2":
-                    inputs = processor(
-                        images=image,
-                        input_boxes=[[box]],
-                        return_tensors="pt",
-                    ).to(device)
+                    if neg_pts:
+                        try:
+                            inputs = processor(
+                                images=image,
+                                input_boxes=[[box]],
+                                input_points=[[neg_pts]],
+                                input_labels=[[[0] * len(neg_pts)]],
+                                return_tensors="pt",
+                            ).to(device)
+                        except Exception:
+                            inputs = processor(
+                                images=image,
+                                input_boxes=[[box]],
+                                return_tensors="pt",
+                            ).to(device)
+                    else:
+                        inputs = processor(
+                            images=image,
+                            input_boxes=[[box]],
+                            return_tensors="pt",
+                        ).to(device)
                     with torch.no_grad():
                         outputs = model(**inputs)
                     masks = processor.post_process_masks(

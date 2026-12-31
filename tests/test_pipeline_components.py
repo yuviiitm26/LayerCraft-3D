@@ -23,13 +23,20 @@ from src.exporters.compositing import (
     recomposite_scene,
 )
 from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.video_director import generate_prompt_video_frames, render_prompt_directed_video
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
+from src.prompt_editor import parse_prompt_rules
 from src.stages.auto_tagger import filter_foreground_tags
 from src.stages.depth import colorize_depth_map, compute_layer_depth_score, normalize_depth_map
 from src.stages.detector import non_max_suppression, sanitize_prompt
 from src.stages.inpainter import composite_inpainted_region
 from src.stages.intrinsics import multi_scale_retinex
-from src.stages.segmenter import apply_mask_hierarchy, build_rgba_layer, guided_filter_alpha
+from src.stages.segmenter import (
+    apply_mask_hierarchy,
+    build_rgba_layer,
+    guided_filter_alpha,
+    sample_depth_negative_points,
+)
 from src.types import DecomposedLayer, DetectedObject, SceneDecomposition, sanitize_label
 
 
@@ -308,9 +315,55 @@ class TestLayerCraftCore(unittest.TestCase):
             self.assertTrue(html_path.exists())
             content = html_path.read_text(encoding="utf-8")
             self.assertIn("three.module.js", content)
+            self.assertIn("displacementMap", content)
+            self.assertIn("reliefSlider", content)
             self.assertIn("red_box_0", content)
             self.assertIn("blue_box_0", content)
             self.assertIn("data:image/png;base64,", content)
+
+    def test_prompt_to_edit_and_video_director(self):
+        scene = _make_synthetic_scene()
+        plan = parse_prompt_rules(
+            "remove red box, move blue box right 45px, warm sunset on blue box, "
+            "blur background 8px, and make a 2s dolly zoom video",
+            scene,
+        )
+        self.assertEqual(plan.engine_used, "rule_nlu")
+        self.assertFalse(plan.layer_edits["red_box_0"].visible)
+        self.assertEqual(plan.layer_edits["blue_box_0"].dx, 45)
+        self.assertGreater(plan.layer_edits["blue_box_0"].warmth, 0.5)
+        self.assertAlmostEqual(plan.bg_blur, 8.0)
+        self.assertEqual(plan.camera_preset, CameraPreset.DOLLY_ZOOM)
+        self.assertTrue(plan.animate_edits)
+
+        # Verify keyframed prompt-to-video produces animated non-static frames
+        frames = generate_prompt_video_frames(scene, plan, fps=8, max_width=240)
+        self.assertGreaterEqual(len(frames), 12)
+        diff = float(np.mean(np.abs(frames[0].astype(float) - frames[-1].astype(float))))
+        self.assertGreater(diff, 2.0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gif_out = render_prompt_directed_video(scene, plan, Path(tmp) / "directed.gif", fps=8, max_width=240)
+            self.assertTrue(gif_out.exists())
+            self.assertGreater(gif_out.stat().st_size, 1000)
+
+        # Reset command restores neutral state
+        reset_plan = parse_prompt_rules("reset all", scene, current_edits=plan.layer_edits, current_bg_blur=8.0)
+        self.assertTrue(reset_plan.reset_all)
+        self.assertTrue(reset_plan.layer_edits["red_box_0"].visible)
+        self.assertEqual(reset_plan.bg_blur, 0.0)
+
+    def test_depth_guided_negative_points_for_open_structures(self):
+        # Foreground ring (close, depth=0.9) with distant background trapped inside (depth=0.15)
+        depth = np.full((120, 120), 0.15, dtype=np.float32)
+        depth[20:100, 20:100] = 0.90  # Foreground object box
+        depth[45:75, 45:75] = 0.15  # Open hole (like inside a bicycle wheel!)
+
+        pts = sample_depth_negative_points(depth, (20.0, 20.0, 100.0, 100.0), depth_gap=0.25, max_points=3)
+        self.assertGreater(len(pts), 0)
+        for px, py in pts:
+            # Every sampled negative point must land inside the distant background hole
+            self.assertLess(float(depth[int(py), int(px)]), 0.3)
 
     @unittest.skipUnless(importlib.util.find_spec("psd_tools") is not None, "psd-tools not installed locally")
     def test_psd_export_roundtrip(self):

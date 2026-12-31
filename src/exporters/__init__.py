@@ -8,6 +8,10 @@ from src.exporters.compositing import (
     relight_layer_rgba,
 )
 from src.exporters.psd_exporter import export_scene_to_psd
+from src.exporters.video_director import (
+    generate_prompt_video_frames,
+    render_prompt_directed_video,
+)
 from src.exporters.web3d_exporter import export_scene_to_web3d_html
 
 __all__ = [
@@ -19,4 +23,6 @@ __all__ = [
     "export_scene_to_web3d_html",
     "CameraPreset",
     "render_camera_animation",
+    "generate_prompt_video_frames",
+    "render_prompt_directed_video",
 ]

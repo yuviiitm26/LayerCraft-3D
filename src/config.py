@@ -44,6 +44,7 @@ class PipelineConfig:
     segmenter_model_id: str = "facebook/sam2.1-hiera-large"
     fallback_segmenter_model_id: str = "facebook/sam-vit-base"
     subtract_occluding_masks: bool = True
+    use_depth_negative_points: bool = True  # Auto-sample negative bg points inside open boxes (e.g. bike wheels)
     min_mask_pixels: int = 150
     alpha_refinement: Literal["guided", "feather", "none"] = "guided"
     alpha_feather_radius: int = 3

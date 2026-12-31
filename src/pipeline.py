@@ -119,10 +119,12 @@ class LayerCraftPipeline:
                 quality_metrics={"reconstruction_psnr": 100.0, "reconstruction_ssim": 1.0},
             )
 
-        # Stage 2: Pixel-accurate segmentation (SAM 2.1 / SAM 1)
+        # Stage 2: Pixel-accurate segmentation (SAM 2.1 / SAM 1) with depth-guided negative points
         with profiler.track(f"3. Segmentation ({self.config.segmenter_backend})"):
             segmented: List[Tuple[DetectedObject, np.ndarray]] = self.segmenter.segment_boxes(
-                rgb_image, detections
+                rgb_image,
+                detections,
+                normalized_depth=depth_result.normalized_depth,
             )
 
         # Compute Z-scores and sort far -> near (ascending depth_score: 0=far, 1=near)
