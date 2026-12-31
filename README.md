@@ -15,11 +15,27 @@
   <img src="assets/hero_demo.gif" alt="LayerCraft 3D Perspective Orbit Demo" width="75%" />
 </p>
 <p align="center">
-  <em>Single flat 2D image decomposed into 4 depth-sorted RGBA layers + Big-LaMa clean background and rendered via 3D pinhole perspective warping.</em><br/>
-  <a href="https://yuviiitm26.github.io/LayerCraft-3D/"><strong>Live 3D Viewer (Indoor Demo)</strong></a> &nbsp;·&nbsp;
+  <em>Single flat 2D image decomposed into depth-sorted RGBA layers + Big-LaMa clean background and rendered via 3D pinhole perspective warping.</em><br/>
+  <a href="https://yuviiitm26.github.io/LayerCraft-3D/product.html"><strong>Live 3D Viewer (E-Commerce Product)</strong></a> &nbsp;·&nbsp;
   <a href="https://yuviiitm26.github.io/LayerCraft-3D/campus.html"><strong>Live 3D Viewer (Real Android Photo)</strong></a> &nbsp;·&nbsp;
-  <a href="assets/campus_layers.psd"><strong>Download Editable .PSD</strong></a>
+  <a href="https://yuviiitm26.github.io/LayerCraft-3D/"><strong>Live 3D Viewer (Indoor Demo)</strong></a>
 </p>
+
+---
+
+## Commercial E-Commerce Product Showcase
+
+From a single flat studio product photo (`assets/industry_product.jpg`) → automated 3D decomposition, 0-GPU prompt editing (`"remove headphones, blur background 7px, warm sunset on sneaker, dolly zoom video"`), and export into every industry format:
+
+<p align="center">
+  <img src="assets/product_orbit.gif" alt="LayerCraft 3D Commercial E-Commerce Product Orbit" width="48%" />
+  <img src="assets/product_prompt_edited.png" alt="LayerCraft 3D Prompt-Edited Product Ad" width="48%" />
+</p>
+
+* **Live Sculpted 3D Mesh Viewer:** [yuviiitm26.github.io/LayerCraft-3D/product.html](https://yuviiitm26.github.io/LayerCraft-3D/product.html)
+* **Blender / Unity / Unreal 3D Scene:** [`assets/product_3d.glb`](assets/product_3d.glb)
+* **Editable Multi-Layer Files:** [`assets/product_layers.psd`](assets/product_layers.psd) *(Photoshop / Photopea)* · [`assets/product_layers.ora`](assets/product_layers.ora) *(Krita / GIMP)*
+* **Prompt-Directed 3D Ad Video:** [`assets/product_prompt_ad.mp4`](assets/product_prompt_ad.mp4)
 
 ---
 
