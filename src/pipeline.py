@@ -20,7 +20,9 @@ from src.stages.segmenter import (
     LayerSegmenter,
     apply_mask_hierarchy,
     build_rgba_layer,
+    punch_interior_background_holes,
     refine_alpha_mask,
+    rescue_thin_protrusions,
 )
 from src.types import (
     DecomposedLayer,
@@ -143,6 +145,19 @@ class LayerCraftPipeline:
             scored_items.append((z_score, metric_m, det, mask))
 
         scored_items.sort(key=lambda item: item[0])
+
+        # Refine thin/open structures (bike spokes, rooftop text) before hierarchy subtraction
+        if self.config.punch_open_structure_holes:
+            refined_items = []
+            for z_score, metric_m, det, mask in scored_items:
+                cleaned_m = punch_interior_background_holes(
+                    image_np, mask, normalized_depth=depth_result.normalized_depth
+                )
+                if "building" in det.label.lower():
+                    cleaned_m = rescue_thin_protrusions(image_np, cleaned_m)
+                if int(cleaned_m.sum()) >= self.config.min_mask_pixels:
+                    refined_items.append((z_score, metric_m, det, cleaned_m))
+            scored_items = refined_items
 
         # Hierarchical mask subtraction: nearer layers claim shared pixels (prevents halos!)
         raw_masks_far_to_near = [item[3] for item in scored_items]

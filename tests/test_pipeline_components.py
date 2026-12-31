@@ -47,6 +47,8 @@ from src.stages.segmenter import (
     apply_mask_hierarchy,
     build_rgba_layer,
     guided_filter_alpha,
+    punch_interior_background_holes,
+    rescue_thin_protrusions,
     sample_depth_negative_points,
 )
 from src.types import DecomposedLayer, DetectedObject, SceneDecomposition, sanitize_label
@@ -465,6 +467,36 @@ class TestLayerCraftCore(unittest.TestCase):
         for px, py in pts:
             # Every sampled negative point must land inside the distant background hole
             self.assertLess(float(depth[int(py), int(px)]), 0.3)
+
+    def test_punch_interior_background_holes_and_rooftop_rescue(self):
+        # 1. Simulate a black bicycle wheel enclosing green grass background
+        img = np.full((120, 120, 3), [55, 145, 50], dtype=np.uint8)  # Green grass background
+        mask = np.zeros((120, 120), dtype=bool)
+        mask[25:95, 25:95] = True  # Solid SAM box/blob mask around wheel
+        # Draw dark bicycle rim/spokes; keep center grass visible inside the wheel
+        img[25:95, 25:95] = [25, 25, 25]
+        img[42:78, 42:78] = [55, 145, 50]  # Trapped grass inside wheel!
+
+        depth = np.full((120, 120), 0.2, dtype=np.float32)
+        depth[25:95, 25:95] = 0.85
+        depth[42:78, 42:78] = 0.22  # Far grass depth inside wheel
+
+        punched = punch_interior_background_holes(img, mask, normalized_depth=depth)
+        # Trapped grass center should be punched out (False), dark rim preserved (True)
+        self.assertFalse(bool(punched[60, 60]))
+        self.assertTrue(bool(punched[30, 60]))
+
+        # 2. Simulate dark rooftop letters ("KCB") sitting above building against bright sky
+        sky_img = np.full((120, 160, 3), [200, 215, 235], dtype=np.uint8)  # Bright sky
+        sky_img[60:115, 20:140] = [110, 105, 100]  # Building facade
+        sky_img[42:58, 70:95] = [30, 30, 35]  # Dark freestanding "KCB" rooftop letters
+
+        bldg_mask = np.zeros((120, 160), dtype=bool)
+        bldg_mask[60:115, 20:140] = True  # SAM missed the letters above y=60
+        rescued = rescue_thin_protrusions(sky_img, bldg_mask, band_height_px=28)
+        # Rooftop letters rescued into building mask, empty sky stays False
+        self.assertTrue(bool(rescued[50, 82]))
+        self.assertFalse(bool(rescued[50, 30]))
 
     @unittest.skipUnless(importlib.util.find_spec("psd_tools") is not None, "psd-tools not installed locally")
     def test_psd_export_roundtrip(self):

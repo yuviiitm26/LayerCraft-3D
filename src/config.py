@@ -45,6 +45,8 @@ class PipelineConfig:
     fallback_segmenter_model_id: str = "facebook/sam-vit-base"
     subtract_occluding_masks: bool = True
     use_depth_negative_points: bool = True  # Auto-sample negative bg points inside open boxes (e.g. bike wheels)
+    punch_open_structure_holes: bool = True  # Remove trapped background grass/sky inside open frames (bike spokes)
+    sam_mask_logit_threshold: float = 1.0  # Stricter logit cutoff (>1.0 vs 0.0) tightens thin-structure edges
     min_mask_pixels: int = 150
     alpha_refinement: Literal["guided", "birefnet", "feather", "none"] = "guided"
     birefnet_model_id: str = "ZhengPeng7/BiRefNet"

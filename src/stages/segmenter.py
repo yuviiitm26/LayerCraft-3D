@@ -119,6 +119,131 @@ def build_rgba_layer(image_rgb: np.ndarray, alpha_mask: np.ndarray) -> Image.Ima
     return Image.fromarray(rgba, mode="RGBA")
 
 
+def punch_interior_background_holes(
+    image_rgb: np.ndarray,
+    binary_mask: np.ndarray,
+    normalized_depth: Optional[np.ndarray] = None,
+    lab_threshold: float = 18.0,
+    depth_gap: float = 0.12,
+) -> np.ndarray:
+    """Remove trapped background pixels (e.g. grass/curb inside bicycle wheels) from a mask.
+
+    Compares interior pixels against the surrounding background ring in CIE-LAB color space
+    (and optionally depth). Pixels closely matching the exterior background ring are punched
+    out cleanly without needing manual negative clicks or extra neural models.
+    """
+    mask_u8 = binary_mask.astype(np.uint8)
+    if int(mask_u8.sum()) < 200:
+        return binary_mask
+
+    h, w = mask_u8.shape
+    ring_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
+    outer_ring = (cv2.dilate(mask_u8, ring_k, iterations=1) - mask_u8) > 0
+    if int(outer_ring.sum()) < 50:
+        return binary_mask
+
+    lab = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    ring_lab = lab[outer_ring]
+
+    # Estimate up to 2 dominant exterior background colors (e.g. green grass + gray curb)
+    # using fast deterministic quantile/k-means clustering on the outer ring
+    sample_step = max(1, len(ring_lab) // 600)
+    samples = ring_lab[::sample_step].astype(np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 12, 1.0)
+    k_clusters = min(3, max(1, len(samples) // 30))
+    _, _, centers = cv2.kmeans(
+        samples, k_clusters, None, criteria, 3, cv2.KMEANS_PP_CENTERS
+    )
+
+    # Distance of each masked pixel to the nearest exterior background cluster center
+    ys, xs = np.where(binary_mask)
+    fg_lab = lab[ys, xs]  # (N, 3)
+    dists = np.min(
+        np.linalg.norm(fg_lab[:, None, :] - centers[None, :, :], axis=-1),
+        axis=1,
+    )
+    is_bg_color = dists < lab_threshold
+
+    if normalized_depth is not None:
+        ring_depth = float(np.median(normalized_depth[outer_ring]))
+        fg_depth = normalized_depth[ys, xs]
+        fg_ref = float(np.percentile(fg_depth, 75.0))
+        # Punch pixel if its color matches outer background AND it sits near background depth
+        is_bg_depth = (fg_depth < (fg_ref - depth_gap)) | (np.abs(fg_depth - ring_depth) < 0.08)
+        punch = is_bg_color & is_bg_depth
+    else:
+        # Without depth, protect dark foreground structures (e.g. black rubber tires/spokes)
+        gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY)
+        punch = is_bg_color & (gray[ys, xs] >= 58)
+
+    # Protect against punching >55% of a solid object that naturally blends with its background
+    if float(punch.mean()) > 0.55:
+        return binary_mask
+
+    cleaned = binary_mask.copy()
+    cleaned[ys[punch], xs[punch]] = False
+    # Remove tiny 1-2px speckles left behind after punching
+    cleaned_u8 = cv2.morphologyEx(
+        cleaned.astype(np.uint8),
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)),
+    )
+    return cleaned_u8 > 0
+
+
+def rescue_thin_protrusions(
+    image_rgb: np.ndarray,
+    binary_mask: np.ndarray,
+    band_height_px: int = 24,
+    sky_contrast_threshold: float = 28.0,
+) -> np.ndarray:
+    """Attach thin freestanding rooftop protrusions (e.g. 'KCB' roof letters) to a mask.
+
+    Traces the per-column top silhouette (handles sloped/perspective rooflines AND uneven
+    storm-cloud skies!) by comparing each column's narrow rooftop strip against the local
+    sky brightness immediately above that exact column.
+    """
+    ys, xs = np.where(binary_mask)
+    if ys.size < 200:
+        return binary_mask
+
+    h, w = binary_mask.shape
+    gray = cv2.cvtColor(image_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+
+    band_mask = np.zeros((h, w), dtype=bool)
+    protrusions = np.zeros((h, w), dtype=bool)
+    x_min, x_max = int(xs.min()), int(xs.max())
+
+    for x in range(x_min, x_max + 1):
+        col_ys = np.where(binary_mask[:, x])[0]
+        if col_ys.size == 0:
+            continue
+        y_top = int(col_ys[0])
+        y0 = max(0, y_top - band_height_px)
+        sky_y0 = max(0, y0 - 16)
+        if y_top - y0 < 4 or y0 - sky_y0 < 4:
+            continue
+
+        # Local sky reference directly above this column (immune to clouds elsewhere!)
+        local_sky = float(np.median(gray[sky_y0:y0, x]))
+        if local_sky < 130.0:
+            continue
+
+        band_mask[y0:y_top, x] = True
+        col_dark = (local_sky - gray[y0:y_top, x]) > sky_contrast_threshold
+        protrusions[y0:y_top, x] = col_dark
+
+    total_band = int(band_mask.sum())
+    if total_band < 50:
+        return binary_mask
+
+    ratio = float(protrusions.sum()) / float(total_band)
+    if not (0.0005 <= ratio <= 0.30):
+        return binary_mask
+
+    return binary_mask | protrusions
+
+
 def apply_mask_hierarchy(
     masks_far_to_near: List[np.ndarray],
     min_mask_pixels: int = 150,
@@ -291,7 +416,11 @@ class LayerSegmenter:
                     mask_candidates = masks[0] if masks.ndim == 4 else masks
                     scores = outputs.iou_scores.detach().cpu().reshape(-1)
                     best_idx = int(scores.argmax().item()) if scores.numel() > 0 else 0
-                    mask_np = (mask_candidates[best_idx].numpy() > 0).astype(bool)
+                    raw_mask = mask_candidates[best_idx].numpy()
+                    if raw_mask.dtype == bool:
+                        mask_np = raw_mask
+                    else:
+                        mask_np = (raw_mask > self.config.sam_mask_logit_threshold).astype(bool)
                 else:
                     try:
                         inputs = processor(
